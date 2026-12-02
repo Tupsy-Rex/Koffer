@@ -120,7 +120,7 @@ pub fn run(ctx: &Ctx, exe: &Path, args: &[String], cwd: Option<&Path>) -> OpResu
     let mut errors = Vec::new();
     let mut cur: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
-    let mut handle = |tok: &[u8], line_end: bool, text: &mut String, errors: &mut Vec<String>| {
+    let handle = |tok: &[u8], line_end: bool, text: &mut String, errors: &mut Vec<String>| {
         let s = String::from_utf8_lossy(tok);
         if let Some((pct, file)) = parse_progress(&s) {
             ctx.progress(pct, &file);

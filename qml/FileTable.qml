@@ -11,9 +11,10 @@ FocusScope {
     property bool inArchive: false
     property int sortColumn: 0
     property bool sortAscending: true
-    readonly property var colTitles: ["Name", "Size", "Packed", "Type", "Modified", "CRC32"]
-    readonly property var columns: inArchive ? [0, 1, 2, 3, 4, 5] : [0, 1, 3, 4]
-    property var widths: [320, 110, 110, 170, 130, 80]
+    readonly property var colTitles: ["Name", "Size", "Packed", "Type", "Modified", "CRC32", "Method", "Attributes"]
+    property var extraColumns: []
+    readonly property var columns: inArchive ? [0, 1, 2, 3, 4, 5].concat(extraColumns) : [0, 1, 3, 4]
+    property var widths: [320, 110, 110, 170, 130, 80, 150, 110]
     readonly property int totalWidth: {
         var w = 0
         for (var i = 0; i < columns.length; i++) w += widths[columns[i]]
@@ -45,6 +46,8 @@ FocusScope {
         case 3: return r.t
         case 4: return r.m
         case 5: return r.c
+        case 6: return r.x
+        case 7: return r.a
         }
         return ""
     }
@@ -168,6 +171,21 @@ FocusScope {
         Drag.onDragFinished: dragProxy.Drag.active = false
     }
 
+    function toggleColumn(c) {
+        var cols = extraColumns.slice()
+        var i = cols.indexOf(c)
+        if (i >= 0) cols.splice(i, 1)
+        else cols.push(c)
+        cols.sort()
+        extraColumns = cols
+    }
+
+    Menu {
+        id: columnMenu
+        MenuItem { text: "Method"; checkable: true; checked: ft.extraColumns.indexOf(6) >= 0; onTriggered: ft.toggleColumn(6) }
+        MenuItem { text: "Attributes"; checkable: true; checked: ft.extraColumns.indexOf(7) >= 0; onTriggered: ft.toggleColumn(7) }
+    }
+
     Timer { id: typeTimer; interval: 900; onTriggered: ft.typed = "" }
 
     Keys.onPressed: (e) => {
@@ -246,7 +264,11 @@ FocusScope {
                         MouseArea {
                             anchors.fill: parent
                             anchors.rightMargin: 5
-                            onClicked: ft.sortRequested(hcell.modelData)
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: (m) => {
+                                if (m.button === Qt.RightButton) { if (ft.inArchive) columnMenu.popup() }
+                                else ft.sortRequested(hcell.modelData)
+                            }
                         }
                         MouseArea {
                             property real startX: 0

@@ -177,7 +177,7 @@ enum Answer {
     Conflict(Choice, Option<String>),
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct Row {
     n: String,
     d: bool,
@@ -187,6 +187,8 @@ struct Row {
     t: String,
     m: String,
     c: String,
+    x: String,
+    a: String,
     i: String,
     e: bool,
     #[serde(skip)]
@@ -451,7 +453,7 @@ impl qobject::Backend {
         let (location, title, total, comment, writable, has_pw);
         if let Some(lv) = self.top() {
             let idx: &Index = &lv.arc.index;
-            rows.push(Row { n: "..".into(), d: true, up: true, s: String::new(), p: String::new(), t: String::new(), m: String::new(), c: String::new(), i: "go-up".into(), e: false, size: 0, packed: 0, mtime: 0, path: String::new() });
+            rows.push(Row { n: "..".into(), d: true, up: true, i: "go-up".into(), ..Default::default() });
             let items: Vec<&entry::Entry> = if flat {
                 idx.entries.iter().filter(|e| !e.is_dir && entry::is_under(&e.path, &lv.dir)).collect()
             } else {
@@ -476,6 +478,8 @@ impl qobject::Backend {
                     t,
                     m: util::fmt_time(e.mtime),
                     c: if e.is_dir { String::new() } else { e.crc.clone() },
+                    x: e.method.clone(),
+                    a: e.attrs.clone(),
                     i,
                     e: e.encrypted,
                     size,
@@ -493,7 +497,7 @@ impl qobject::Backend {
         } else {
             let dir = self.rust().st.fs_dir.clone();
             if dir.parent().is_some() {
-                rows.push(Row { n: "..".into(), d: true, up: true, s: String::new(), p: String::new(), t: String::new(), m: String::new(), c: String::new(), i: "go-up".into(), e: false, size: 0, packed: 0, mtime: 0, path: String::new() });
+                rows.push(Row { n: "..".into(), d: true, up: true, i: "go-up".into(), ..Default::default() });
             }
             let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
             if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -519,6 +523,8 @@ impl qobject::Backend {
                         t,
                         m: util::fmt_time(util::mtime_of(&md)),
                         c: String::new(),
+                        x: String::new(),
+                        a: String::new(),
                         i,
                         e: false,
                         size: if is_dir { 0 } else { md.len() },
