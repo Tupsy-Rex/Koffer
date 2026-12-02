@@ -1,0 +1,55 @@
+extern crate cxx_qt_lib;
+
+mod bridge;
+mod core;
+
+use serde_json::json;
+use std::path::PathBuf;
+
+const HELP: &str = "QRAR - archive manager for KDE Plasma
+
+Usage:
+  qrar [PATH]                      Open a folder or an archive
+  qrar --add FILES...              Show the \"Archive name and parameters\" dialog
+  qrar --add-to ARCHIVE FILES...   Add files to ARCHIVE with default settings
+  qrar --extract ARCHIVES...       Show the \"Extraction path and options\" dialog
+  qrar --extract-here ARCHIVES...  Extract next to the archive
+  qrar --extract-subdir ARCHIVES...  Extract each archive to a folder named after it
+  qrar --help
+";
+
+fn absolute(p: &str) -> String {
+    let p = p.strip_prefix("file://").unwrap_or(p);
+    let pb = PathBuf::from(p);
+    let abs = if pb.is_absolute() { pb } else { std::env::current_dir().unwrap_or_default().join(pb) };
+    abs.to_string_lossy().to_string()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut req = json!({"mode": "browse"});
+    if let Some(first) = args.first() {
+        let files: Vec<String> = args.iter().skip(1).map(|a| absolute(a)).collect();
+        match first.as_str() {
+            "-h" | "--help" => {
+                print!("{HELP}");
+                return;
+            }
+            "--add" => req = json!({"mode": "add", "files": files}),
+            "--add-to" => {
+                let archive = files.first().cloned().unwrap_or_default();
+                req = json!({"mode": "addto", "archive": archive, "files": files.iter().skip(1).collect::<Vec<_>>()});
+            }
+            "--extract" => req = json!({"mode": "extract", "files": files}),
+            "--extract-here" => req = json!({"mode": "extracthere", "files": files}),
+            "--extract-subdir" => req = json!({"mode": "extractsub", "files": files}),
+            p => req = json!({"mode": "browse", "path": absolute(p)}),
+        }
+    }
+    let headless = req["mode"] != "browse";
+    let _ = bridge::STARTUP.set(req);
+    core::ops::set_trash_fn(|p| bridge::qobject::move_to_trash(p));
+    let code = bridge::qobject::qrar_run(headless);
+    core::util::cleanup_temp();
+    std::process::exit(code);
+}

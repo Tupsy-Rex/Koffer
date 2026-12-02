@@ -1,0 +1,839 @@
+//! High level archive operations used by the UI: open, extract (with merge rules), test, add,
+//! delete, rename, repair. Picks the right backend per archive type.
+
+use super::entry::{is_under, normalize, Index, Props};
+use super::job::{Choice, Conflict, Ctx, OpError, OpResult};
+use super::sevenzip::{self, common_args, pw_arg, Run};
+use super::tarfmt::{self, Comp};
+use super::util;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    SevenZip,
+    Tar,
+    Rar,
+    None,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Format {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub ext: &'static str,
+    pub available: bool,
+    pub password: bool,
+    #[serde(rename = "encryptNames")]
+    pub encrypt_names: bool,
+    pub solid: bool,
+    pub volumes: bool,
+    pub dict: bool,
+    pub recovery: bool,
+    pub lock: bool,
+}
+
+pub fn formats() -> Vec<Format> {
+    let f = |id, label, ext| Format {
+        id,
+        label,
+        ext,
+        available: true,
+        password: false,
+        encrypt_names: false,
+        solid: false,
+        volumes: false,
+        dict: false,
+        recovery: false,
+        lock: false,
+    };
+    let has_rar = util::rar().is_some();
+    vec![
+        Format { available: has_rar, password: true, encrypt_names: true, solid: true, volumes: true, dict: true, recovery: true, lock: true, ..f("rar", "RAR", ".rar") },
+        Format { password: true, encrypt_names: true, solid: true, volumes: true, dict: true, ..f("7z", "7Z", ".7z") },
+        Format { password: true, volumes: true, ..f("zip", "ZIP", ".zip") },
+        f("tar", "TAR", ".tar"),
+        f("tar.gz", "TAR.GZ", ".tar.gz"),
+        f("tar.bz2", "TAR.BZ2", ".tar.bz2"),
+        f("tar.xz", "TAR.XZ", ".tar.xz"),
+        f("tar.zst", "TAR.ZST", ".tar.zst"),
+    ]
+}
+
+pub fn format_id_for(path: &Path) -> Option<&'static str> {
+    let n = path.file_name()?.to_string_lossy().to_lowercase();
+    if let Some(c) = tarfmt::comp_for(path) {
+        return Some(match c {
+            Comp::None => "tar",
+            Comp::Gzip => "tar.gz",
+            Comp::Bzip2 => "tar.bz2",
+            Comp::Xz => "tar.xz",
+            Comp::Zstd => "tar.zst",
+        });
+    }
+    if n.ends_with(".7z") {
+        Some("7z")
+    } else if n.ends_with(".zip") || n.ends_with(".jar") {
+        Some("zip")
+    } else if n.ends_with(".rar") {
+        Some("rar")
+    } else {
+        None
+    }
+}
+
+fn is_multivolume_name(path: &Path) -> bool {
+    let n = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    (n.ends_with(".rar") && util::strip_archive_ext(&n).len() + 4 < n.len())
+        || (n.len() > 4 && n[n.len() - 4..].starts_with('.') && n[n.len() - 3..].chars().all(|c| c.is_ascii_digit()))
+}
+
+pub fn reader_for(path: &Path) -> Tool {
+    if tarfmt::comp_for(path).is_some() {
+        Tool::Tar
+    } else {
+        Tool::SevenZip
+    }
+}
+
+pub fn writer_for(path: &Path) -> Tool {
+    if is_multivolume_name(path) {
+        return Tool::None;
+    }
+    match format_id_for(path) {
+        Some("7z") | Some("zip") => Tool::SevenZip,
+        Some("rar") if util::rar().is_some() => Tool::Rar,
+        Some("rar") => Tool::None,
+        Some(_) => Tool::Tar,
+        None => Tool::None,
+    }
+}
+
+fn seven() -> OpResult<&'static Path> {
+    util::seven_zip().ok_or_else(|| OpError::Failed("7-Zip (7z) is not installed. Install the 7zip package.".into()))
+}
+
+fn rar_exe() -> OpResult<&'static Path> {
+    util::rar().ok_or_else(|| OpError::Failed("The 'rar' command line tool is required for this operation but is not installed.".into()))
+}
+
+static DEFAULT_PW: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_default_password(pw: Option<String>) {
+    *DEFAULT_PW.lock().unwrap() = pw.filter(|p| !p.is_empty());
+}
+
+pub fn default_password() -> Option<String> {
+    DEFAULT_PW.lock().unwrap().clone()
+}
+
+static TRASH_FN: OnceLock<fn(&str) -> bool> = OnceLock::new();
+
+pub fn set_trash_fn(f: fn(&str) -> bool) {
+    let _ = TRASH_FN.set(f);
+}
+
+/// Moves a path to the trash; falls back to permanent deletion only if no trash handler is set.
+pub fn trash(path: &Path) -> bool {
+    match TRASH_FN.get() {
+        Some(f) => f(&path.to_string_lossy()),
+        None => {
+            if path.is_dir() {
+                std::fs::remove_dir_all(path).is_ok()
+            } else {
+                std::fs::remove_file(path).is_ok()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Opened {
+    pub path: PathBuf,
+    pub index: Index,
+    pub props: Props,
+    pub password: Option<String>,
+}
+
+impl Opened {
+    pub fn name(&self) -> String {
+        util::file_name_of(&self.path)
+    }
+}
+
+pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
+    let name = util::file_name_of(path);
+    match reader_for(path) {
+        Tool::Tar => {
+            let entries = tarfmt::list(path)?;
+            let comp = tarfmt::comp_for(path).unwrap_or(Comp::None);
+            let props = Props {
+                kind: comp.name().into(),
+                method: comp.name().into(),
+                physical_size: std::fs::metadata(path).ok().map(|m| m.len()),
+                ..Default::default()
+            };
+            Ok(Opened { path: path.to_path_buf(), index: Index::new(entries), props, password: None })
+        }
+        _ => {
+            let exe = seven()?;
+            let mut pw = default_password();
+            let mut asked = false;
+            loop {
+                match sevenzip::list(ctx, exe, path, pw.as_deref()) {
+                    Ok((entries, mut props)) => {
+                        props.headers_encrypted = asked;
+                        return Ok(Opened { path: path.to_path_buf(), index: Index::new(entries), props, password: pw });
+                    }
+                    Err(OpError::NeedPassword) => {
+                        let wrong = pw.is_some();
+                        asked = true;
+                        pw = Some(ctx.ask_password(&name, wrong).ok_or(OpError::Cancelled)?);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+}
+
+/// Runs a 7-Zip/RAR command, asking for a password (and retrying) when needed.
+fn run_with_password(
+    ctx: &Ctx,
+    arc: &mut Opened,
+    needs_pw_upfront: bool,
+    mut make: impl FnMut(Option<&str>) -> (PathBuf, Vec<String>, Option<PathBuf>),
+) -> OpResult<Run> {
+    if arc.password.is_none() {
+        arc.password = default_password();
+    }
+    if arc.password.is_none() && needs_pw_upfront {
+        arc.password = Some(ctx.ask_password(&arc.name(), false).ok_or(OpError::Cancelled)?);
+    }
+    loop {
+        let (exe, args, cwd) = make(arc.password.as_deref());
+        let r = sevenzip::run(ctx, &exe, &args, cwd.as_deref())?;
+        if r.password_problem {
+            let wrong = arc.password.is_some();
+            arc.password = Some(ctx.ask_password(&arc.name(), wrong).ok_or(OpError::Cancelled)?);
+            continue;
+        }
+        return Ok(r);
+    }
+}
+
+fn write_list(lines: &[String]) -> OpResult<PathBuf> {
+    let p = util::new_temp_dir("list").join("files.txt");
+    std::fs::write(&p, lines.join("\n") + "\n")?;
+    Ok(p)
+}
+
+/// Extracts `sel` (archive paths, empty = all) with full paths into `dest` (overwriting).
+pub fn extract_raw(ctx: &Ctx, arc: &mut Opened, sel: &[String], dest: &Path) -> OpResult<Vec<String>> {
+    std::fs::create_dir_all(dest)?;
+    match reader_for(&arc.path) {
+        Tool::Tar => {
+            tarfmt::extract(ctx, &arc.path, dest, sel)?;
+            Ok(ctx.messages())
+        }
+        _ => {
+            let exe = seven()?.to_path_buf();
+            let list = if sel.is_empty() { None } else { Some(write_list(sel)?) };
+            let needs = arc.index.under(sel).any(|e| e.encrypted);
+            let archive = arc.path.to_string_lossy().to_string();
+            let r = run_with_password(ctx, arc, needs, |pw| {
+                let mut a = vec!["x".to_string(), "-y".into(), "-aoa".into(), "-spd".into(), format!("-o{}", dest.display())];
+                a.extend(common_args());
+                a.extend(pw_arg(pw));
+                a.push(archive.clone());
+                if let Some(l) = &list {
+                    a.push(format!("@{}", l.display()));
+                }
+                (exe.clone(), a, None)
+            })?;
+            for e in &r.errors {
+                ctx.msg(e.clone());
+            }
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Extraction failed")));
+            }
+            Ok(r.errors)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ExtractOpts {
+    pub dest: String,
+    #[serde(default)]
+    pub update: u8, // 0 replace, 1 update, 2 freshen existing only
+    #[serde(default)]
+    pub overwrite: u8, // 0 ask, 1 overwrite, 2 skip, 3 rename automatically
+    #[serde(default)]
+    pub paths: u8, // 0 relative to current folder, 1 full paths, 2 no paths
+    #[serde(default, rename = "keepBroken")]
+    pub keep_broken: bool,
+}
+
+#[derive(Default)]
+struct MergeState {
+    yes_all: bool,
+    no_all: bool,
+}
+
+fn conflict_info(src: &Path, dst: &Path) -> Conflict {
+    let a = std::fs::metadata(dst).ok();
+    let b = std::fs::metadata(src).ok();
+    let size = |m: &Option<std::fs::Metadata>| m.as_ref().map(|m| format!("{} bytes", util::group(m.len()))).unwrap_or_default();
+    let time = |m: &Option<std::fs::Metadata>| util::fmt_time_long(m.as_ref().and_then(util::mtime_of));
+    Conflict {
+        path: dst.to_string_lossy().to_string(),
+        name: util::file_name_of(dst),
+        existing_size: size(&a),
+        existing_time: time(&a),
+        new_size: size(&b),
+        new_time: time(&b),
+    }
+}
+
+fn mtime(p: &Path) -> i64 {
+    std::fs::symlink_metadata(p).ok().as_ref().and_then(util::mtime_of).unwrap_or(0)
+}
+
+fn merge_file(ctx: &Ctx, src: &Path, dst: &Path, o: &ExtractOpts, st: &mut MergeState) -> OpResult<()> {
+    let target_md = std::fs::symlink_metadata(dst);
+    let Ok(tmd) = target_md else {
+        if o.update == 2 {
+            return Ok(());
+        }
+        std::fs::rename(src, dst)?;
+        return Ok(());
+    };
+    if o.update >= 1 && mtime(src) <= mtime(dst) {
+        return Ok(());
+    }
+    let mut target = dst.to_path_buf();
+    let replace = match o.overwrite {
+        1 => true,
+        2 => false,
+        3 => {
+            target = util::unique_path(dst);
+            true
+        }
+        _ => {
+            if st.yes_all {
+                true
+            } else if st.no_all {
+                false
+            } else {
+                let (c, new_name) = ctx.ask_conflict(&conflict_info(src, dst));
+                match c {
+                    Choice::Yes => true,
+                    Choice::YesAll => {
+                        st.yes_all = true;
+                        true
+                    }
+                    Choice::No => false,
+                    Choice::NoAll => {
+                        st.no_all = true;
+                        false
+                    }
+                    Choice::Rename => {
+                        target = match new_name.filter(|n| !n.trim().is_empty() && !n.contains('/')) {
+                            Some(n) => util::unique_path(&dst.with_file_name(n.trim())),
+                            None => util::unique_path(dst),
+                        };
+                        true
+                    }
+                    Choice::Cancel => return Err(OpError::Cancelled),
+                }
+            }
+        }
+    };
+    if !replace {
+        return Ok(());
+    }
+    if target == dst {
+        if tmd.is_dir() {
+            ctx.msg(format!("Cannot replace folder {} with a file", dst.display()));
+            return Ok(());
+        }
+        std::fs::remove_file(dst)?;
+    }
+    std::fs::rename(src, &target)?;
+    Ok(())
+}
+
+fn merge_dir(ctx: &Ctx, src: &Path, dst: &Path, o: &ExtractOpts, st: &mut MergeState, flatten: bool) -> OpResult<()> {
+    std::fs::create_dir_all(dst)?;
+    let mut kids: Vec<_> = std::fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
+    kids.sort_by_key(|e| e.file_name());
+    for k in kids {
+        ctx.checkpoint()?;
+        let sp = k.path();
+        let md = std::fs::symlink_metadata(&sp)?;
+        if md.is_dir() {
+            if flatten {
+                merge_dir(ctx, &sp, dst, o, st, true)?;
+                continue;
+            }
+            let tp = dst.join(k.file_name());
+            match std::fs::symlink_metadata(&tp) {
+                Ok(t) if t.is_dir() => merge_dir(ctx, &sp, &tp, o, st, false)?,
+                Ok(_) => ctx.msg(format!("Cannot replace file {} with a folder", tp.display())),
+                Err(_) => {
+                    if o.update == 2 {
+                        continue;
+                    }
+                    std::fs::rename(&sp, &tp)?;
+                }
+            }
+        } else {
+            merge_file(ctx, &sp, &dst.join(k.file_name()), o, st)?;
+        }
+    }
+    Ok(())
+}
+
+/// Extracts `sel` (archive paths; empty = whole archive) into `o.dest` following WinRAR-style
+/// update/overwrite/path rules. `base` is the archive folder the selection was made in.
+pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &ExtractOpts) -> OpResult<()> {
+    let dest = PathBuf::from(&o.dest);
+    std::fs::create_dir_all(&dest).map_err(|e| OpError::Failed(format!("Cannot create {}: {e}", dest.display())))?;
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let staging = dest.join(format!(".qrar-extract-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let raw = extract_raw(ctx, arc, sel, &staging);
+    let result = (|| -> OpResult<()> {
+        if let Err(e) = &raw {
+            if !o.keep_broken || matches!(e, OpError::Cancelled) {
+                return Err(OpError::Failed(e.to_string()));
+            }
+        }
+        ctx.progress(100, "");
+        let base = normalize(base);
+        let (root, flatten) = match o.paths {
+            1 => (staging.clone(), false),
+            2 => (staging.clone(), true),
+            _ if !sel.is_empty() && !base.is_empty() => (staging.join(&base), false),
+            _ => (staging.clone(), false),
+        };
+        if root.is_dir() {
+            merge_dir(ctx, &root, &dest, o, &mut MergeState::default(), flatten)?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    match (raw, result) {
+        (_, Err(OpError::Cancelled)) | (Err(OpError::Cancelled), _) => Err(OpError::Cancelled),
+        (_, Err(e)) => Err(e),
+        (Err(e), Ok(())) => Err(e),
+        (Ok(_), Ok(())) => Ok(()),
+    }
+}
+
+/// Extracts to a fresh temp folder with full paths; returns that folder.
+pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<PathBuf> {
+    let dir = util::new_temp_dir("view");
+    extract_raw(ctx, arc, sel, &dir)?;
+    Ok(dir)
+}
+
+/// Tests archive integrity. Problems are reported through `ctx.msg`; returns Ok(true) when clean.
+pub fn test(ctx: &Ctx, arc: &mut Opened) -> OpResult<bool> {
+    match reader_for(&arc.path) {
+        Tool::Tar => {
+            tarfmt::test(ctx, &arc.path)?;
+            Ok(ctx.messages().is_empty())
+        }
+        _ => {
+            let exe = seven()?.to_path_buf();
+            let needs = arc.index.any_encrypted();
+            let archive = arc.path.to_string_lossy().to_string();
+            let r = run_with_password(ctx, arc, needs, |pw| {
+                let mut a = vec!["t".to_string()];
+                a.extend(common_args());
+                a.extend(pw_arg(pw));
+                a.push(archive.clone());
+                (exe.clone(), a, None)
+            })?;
+            for e in &r.errors {
+                ctx.msg(e.clone());
+            }
+            Ok(r.code == 0 && r.errors.is_empty())
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AddSpec {
+    pub archive: String,
+    pub format: String,
+    pub level: usize, // 0 store .. 5 best
+    pub dict: String,
+    pub update: u8,
+    #[serde(rename = "deleteAfter")]
+    pub delete_after: bool,
+    pub solid: bool,
+    #[serde(rename = "testAfter")]
+    pub test_after: bool,
+    pub lock: bool,
+    pub recovery: bool,
+    pub password: String,
+    #[serde(rename = "encryptNames")]
+    pub encrypt_names: bool,
+    #[serde(rename = "zipLegacy")]
+    pub zip_legacy: bool,
+    pub volume: String,
+    pub excludes: String,
+    #[serde(rename = "baseDir")]
+    pub base_dir: String,
+    pub items: Vec<String>,
+    pub prefix: String,
+}
+
+fn seven_update_switch(update: u8) -> Option<&'static str> {
+    match update {
+        1 => Some("-up1q1r2x1y2z1w2"),
+        2 => Some("-up1q1r0x1y2z1w2"),
+        3 => Some("-up1q0r2x1y2z1w2"),
+        _ => None,
+    }
+}
+
+/// Creates a staging folder where `prefix/<item>` are symlinks to the real items, so 7-Zip stores
+/// them under `prefix` inside the archive. Returns (cwd, item names relative to cwd).
+fn stage_prefix(base: &Path, items: &[String], prefix: &str) -> OpResult<(PathBuf, Vec<String>)> {
+    let prefix = normalize(prefix);
+    if prefix.is_empty() {
+        return Ok((base.to_path_buf(), items.to_vec()));
+    }
+    let stage = util::new_temp_dir("stage");
+    let pdir = stage.join(&prefix);
+    std::fs::create_dir_all(&pdir)?;
+    let mut out = Vec::new();
+    for it in items {
+        let name = util::file_name_of(Path::new(it));
+        std::os::unix::fs::symlink(base.join(it), pdir.join(&name))?;
+        out.push(format!("{prefix}/{name}"));
+    }
+    Ok((stage, out))
+}
+
+pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
+    let base = PathBuf::from(&s.base_dir);
+    let mut archive = PathBuf::from(&s.archive);
+    if archive.is_relative() {
+        archive = base.join(archive);
+    }
+    if s.items.is_empty() {
+        return Err(OpError::Failed("No files to add".into()));
+    }
+    let level = s.level.min(5);
+    let excludes = util::split_masks(&s.excludes);
+    let volume = util::parse_volume(&s.volume);
+    let pw = Some(s.password.clone()).filter(|p| !p.is_empty());
+    let fmt = if archive.exists() { format_id_for(&archive).unwrap_or(s.format.as_str()).to_string() } else { s.format.clone() };
+    match fmt.as_str() {
+        "tar" | "tar.gz" | "tar.bz2" | "tar.xz" | "tar.zst" => {
+            let comp = match fmt.as_str() {
+                "tar.gz" => Comp::Gzip,
+                "tar.bz2" => Comp::Bzip2,
+                "tar.xz" => Comp::Xz,
+                "tar.zst" => Comp::Zstd,
+                _ => Comp::None,
+            };
+            tarfmt::write(
+                ctx,
+                &tarfmt::WriteSpec {
+                    archive: archive.clone(),
+                    comp,
+                    level,
+                    base_dir: base.clone(),
+                    items: s.items.clone(),
+                    prefix: s.prefix.clone(),
+                    deletes: vec![],
+                    renames: vec![],
+                    update: s.update,
+                    excludes,
+                },
+            )?;
+        }
+        "rar" => {
+            let exe = rar_exe()?;
+            let mut a = vec!["a".to_string(), format!("-m{level}"), "-r".into(), "-y".into(), "-idc".into()];
+            if !s.dict.is_empty() {
+                a.push(format!("-md{}", s.dict.to_lowercase().replace(' ', "").replace("kb", "k").replace("mb", "m").replace("gb", "g")));
+            }
+            if s.solid {
+                a.push("-s".into());
+            }
+            if s.recovery {
+                a.push("-rr3%".into());
+            }
+            if s.lock {
+                a.push("-k".into());
+            }
+            if let Some(p) = &pw {
+                a.push(if s.encrypt_names { format!("-hp{p}") } else { format!("-p{p}") });
+            }
+            if volume > 0 {
+                a.push(format!("-v{volume}b"));
+            }
+            for x in &excludes {
+                a.push(format!("-x{x}"));
+            }
+            let prefix = normalize(&s.prefix);
+            if !prefix.is_empty() {
+                a.push(format!("-ap{prefix}"));
+            }
+            match s.update {
+                1 => a.push("-u".into()),
+                2 => a.push("-f".into()),
+                3 => a.push("-as".into()),
+                _ => {}
+            }
+            a.push("--".into());
+            a.push(archive.to_string_lossy().to_string());
+            a.extend(s.items.iter().cloned());
+            let r = sevenzip::run(ctx, exe, &a, Some(&base))?;
+            for e in &r.errors {
+                ctx.msg(e.clone());
+            }
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Archiving failed")));
+            }
+        }
+        "7z" | "zip" => {
+            let exe = seven()?;
+            let (cwd, items) = stage_prefix(&base, &s.items, &s.prefix)?;
+            let mut a = vec!["a".to_string(), format!("-t{fmt}"), format!("-mx={}", [0, 1, 3, 5, 7, 9][level])];
+            if fmt == "7z" {
+                if !s.dict.is_empty() {
+                    a.push(format!("-md={}", s.dict.to_lowercase().replace(' ', "").replace("kb", "k").replace("mb", "m").replace("gb", "g")));
+                }
+                a.push(format!("-ms={}", if s.solid { "on" } else { "off" }));
+            }
+            if let Some(p) = &pw {
+                a.push(format!("-p{p}"));
+                if fmt == "7z" && s.encrypt_names {
+                    a.push("-mhe=on".into());
+                }
+                if fmt == "zip" {
+                    a.push(if s.zip_legacy { "-mem=ZipCrypto".into() } else { "-mem=AES256".into() });
+                }
+            }
+            if volume > 0 {
+                a.push(format!("-v{volume}b"));
+            }
+            for x in &excludes {
+                a.push(format!("-xr!{x}"));
+            }
+            a.extend(seven_update_switch(s.update).map(String::from));
+            a.extend(common_args());
+            a.push(archive.to_string_lossy().to_string());
+            a.push(format!("@{}", write_list(&items)?.display()));
+            let r = sevenzip::run(ctx, exe, &a, Some(&cwd))?;
+            for e in &r.errors {
+                ctx.msg(e.clone());
+            }
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Archiving failed")));
+            }
+        }
+        other => return Err(OpError::Failed(format!("Cannot create archives of type {other}"))),
+    }
+    if s.test_after && volume == 0 {
+        let mut opened = open(ctx, &archive)?;
+        if opened.password.is_none() {
+            opened.password = pw.clone();
+        }
+        if !test(ctx, &mut opened)? {
+            return Err(OpError::Failed("Errors were found while testing the new archive. Source files were not deleted.".into()));
+        }
+    }
+    if s.delete_after {
+        for it in &s.items {
+            let p = base.join(it);
+            if !trash(&p) {
+                ctx.msg(format!("Cannot delete {}", p.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn not_modifiable(arc: &Opened) -> OpError {
+    let why = if format_id_for(&arc.path) == Some("rar") {
+        "RAR archives can only be modified when the 'rar' command line tool is installed."
+    } else {
+        "This archive type cannot be modified."
+    };
+    OpError::Failed(why.into())
+}
+
+pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
+    match writer_for(&arc.path) {
+        Tool::Tar => {
+            let comp = tarfmt::comp_for(&arc.path).unwrap_or(Comp::None);
+            tarfmt::write(
+                ctx,
+                &tarfmt::WriteSpec {
+                    archive: arc.path.clone(),
+                    comp,
+                    level: 3,
+                    base_dir: PathBuf::new(),
+                    items: vec![],
+                    prefix: String::new(),
+                    deletes: paths.to_vec(),
+                    renames: vec![],
+                    update: 0,
+                    excludes: vec![],
+                },
+            )
+        }
+        Tool::SevenZip => {
+            let exe = seven()?.to_path_buf();
+            // also list children explicitly so folders go away completely
+            let mut all: Vec<String> = arc.index.under(paths).filter(|e| !e.synthetic).map(|e| e.path.clone()).collect();
+            all.sort();
+            all.dedup();
+            let list = write_list(&all)?;
+            let archive = arc.path.to_string_lossy().to_string();
+            let r = run_with_password(ctx, arc, false, |pw| {
+                let mut a = vec!["d".to_string(), "-spd".into()];
+                a.extend(common_args());
+                a.extend(pw_arg(pw));
+                a.push(archive.clone());
+                a.push(format!("@{}", list.display()));
+                (exe.clone(), a, None)
+            })?;
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Delete failed")));
+            }
+            Ok(())
+        }
+        Tool::Rar => {
+            let exe = rar_exe()?;
+            let mut a = vec!["d".to_string(), "-y".into(), "-idc".into()];
+            a.extend(arc.password.as_ref().map(|p| format!("-p{p}")));
+            a.push("--".into());
+            a.push(arc.path.to_string_lossy().to_string());
+            for p in paths {
+                a.push(p.clone());
+                if arc.index.is_dir(p) {
+                    a.push(format!("{p}/*"));
+                }
+            }
+            let r = sevenzip::run(ctx, exe, &a, None)?;
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Delete failed")));
+            }
+            Ok(())
+        }
+        Tool::None => Err(not_modifiable(arc)),
+    }
+}
+
+pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
+    let from = normalize(from);
+    let to = normalize(to);
+    if arc.index.get(&to).is_some() {
+        return Err(OpError::Failed(format!("\"{to}\" already exists in the archive")));
+    }
+    match writer_for(&arc.path) {
+        Tool::Tar => {
+            let comp = tarfmt::comp_for(&arc.path).unwrap_or(Comp::None);
+            tarfmt::write(
+                ctx,
+                &tarfmt::WriteSpec {
+                    archive: arc.path.clone(),
+                    comp,
+                    level: 3,
+                    base_dir: PathBuf::new(),
+                    items: vec![],
+                    prefix: String::new(),
+                    deletes: vec![],
+                    renames: vec![(from, to)],
+                    update: 0,
+                    excludes: vec![],
+                },
+            )
+        }
+        Tool::SevenZip => {
+            let exe = seven()?.to_path_buf();
+            // 7-Zip renames each item explicitly: the folder and everything under it
+            let mut pairs = Vec::new();
+            for e in arc.index.under(&[from.clone()]).filter(|e| !e.synthetic) {
+                pairs.push(e.path.clone());
+                pairs.push(format!("{to}{}", &e.path[from.len()..]));
+            }
+            if pairs.is_empty() {
+                return Err(OpError::Failed("Nothing to rename".into()));
+            }
+            let archive = arc.path.to_string_lossy().to_string();
+            let r = run_with_password(ctx, arc, false, |pw| {
+                let mut a = vec!["rn".to_string()];
+                a.extend(common_args());
+                a.extend(pw_arg(pw));
+                a.push(archive.clone());
+                a.extend(pairs.iter().cloned());
+                (exe.clone(), a, None)
+            })?;
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Rename failed")));
+            }
+            Ok(())
+        }
+        Tool::Rar => {
+            let exe = rar_exe()?;
+            let mut a = vec!["rn".to_string(), "-y".into(), "-idc".into()];
+            a.extend(arc.password.as_ref().map(|p| format!("-p{p}")));
+            a.push("--".into());
+            a.push(arc.path.to_string_lossy().to_string());
+            a.push(from);
+            a.push(to);
+            let r = sevenzip::run(ctx, exe, &a, None)?;
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Rename failed")));
+            }
+            Ok(())
+        }
+        Tool::None => Err(not_modifiable(arc)),
+    }
+}
+
+/// RAR repair (needs the rar tool). Writes "rebuilt.<name>" / "fixed.<name>" next to the archive.
+pub fn repair(ctx: &Ctx, path: &Path) -> OpResult<String> {
+    if format_id_for(path) != Some("rar") {
+        return Err(OpError::Failed("Repair is only available for RAR archives.".into()));
+    }
+    let exe = rar_exe()?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let a = vec!["r".to_string(), "-y".into(), "--".into(), path.to_string_lossy().to_string()];
+    let r = sevenzip::run(ctx, exe, &a, Some(dir))?;
+    if !r.ok() {
+        return Err(OpError::Failed(r.error_text("Repair failed")));
+    }
+    Ok(r.text)
+}
+
+/// Runs the 7-Zip benchmark, returning its report.
+pub fn benchmark(ctx: &Ctx) -> OpResult<String> {
+    let exe = seven()?;
+    let r = sevenzip::run(ctx, exe, &["b".to_string(), "-bso1".into()], None)?;
+    Ok(r.text)
+}
+
+/// Archive-internal search used by Find: names matching `masks` under `dir`.
+pub fn find_in_index(index: &Index, dir: &str, masks: &[String], recurse: bool) -> Vec<String> {
+    index
+        .entries
+        .iter()
+        .filter(|e| is_under(&e.path, dir) && e.path != dir)
+        .filter(|e| recurse || super::entry::parent(&e.path) == dir)
+        .filter(|e| util::any_wildcard(masks, super::entry::base(&e.path)))
+        .map(|e| e.path.clone())
+        .collect()
+}

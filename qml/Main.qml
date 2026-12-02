@@ -1,0 +1,579 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import org.kde.kirigami as Kirigami
+import org.qrar.app
+
+ApplicationWindow {
+    id: root
+    property bool headless: false
+    property var startup: ({ mode: "browse" })
+    property var lastExtract: ({})
+    property var favorites: []
+    readonly property var ownerWindow: headless ? null : root
+
+    visible: !headless
+    width: 960
+    height: 640
+    minimumWidth: 560
+    minimumHeight: 360
+    title: backend.title
+
+    SystemPalette { id: sys; colorGroup: SystemPalette.Active }
+
+    Backend {
+        id: backend
+        onSelectNames: (names) => table.focusNames(JSON.parse(names))
+        onError: (message) => messages.showText("QRAR", message, root.headless)
+        onPasswordNeeded: (archive, wrong) => passwordDialog.ask(archive, wrong)
+        onConflict: (info) => replaceDialog.ask(JSON.parse(info))
+        onTempModified: (info) => tempPrompt.ask(JSON.parse(info))
+        onBusyChanged: {
+            if (backend.busy) {
+                progressDelay.restart()
+            } else {
+                progressDelay.stop()
+                progressWin.close()
+            }
+        }
+        onJobFinished: (kind, ok, message, data) => root.jobFinished(kind, ok, message, data)
+    }
+
+    Timer {
+        id: progressDelay
+        interval: 350
+        onTriggered: if (backend.busy) progressWin.open()
+    }
+
+    // ---------- helpers ----------
+
+    function sel() { return JSON.stringify(table.targetNames()) }
+    function selectedList() { return table.targetNames() }
+    function parseOr(s, d) { try { return JSON.parse(s) } catch (e) { return d } }
+    function finishHeadless() { if (root.headless) Qt.quit() }
+
+    function doAdd() {
+        var names = table.selectedNames()
+        if (backend.inArchive) {
+            addFilesPicker.open()
+            return
+        }
+        if (names.length === 0) {
+            messages.showText("QRAR", "Select the files and folders you want to add to an archive.", false)
+            return
+        }
+        addDialog.openWith(parseOr(backend.addDefaults(JSON.stringify(names), "[]"), {}))
+    }
+    function addExternal(paths) {
+        if (paths.length === 0) return
+        addDialog.openWith(parseOr(backend.addDefaults("[]", JSON.stringify(paths)), {}))
+    }
+    function doExtract(confirm) {
+        var names = backend.inArchive ? table.selectedNames() : table.targetNames()
+        if (!backend.inArchive) {
+            var archives = []
+            for (var i = 0; i < names.length; i++) if (backend.isArchiveName(names[i])) archives.push(names[i])
+            if (archives.length === 0) {
+                messages.showText("QRAR", "Select one or more archives to extract.", false)
+                return
+            }
+            names = archives
+        }
+        var d = parseOr(backend.extractDefaults(JSON.stringify(names)), {})
+        if (confirm) extractDialog.openFor(names, d)
+        else {
+            root.lastExtract = { openAfter: d.openAfter, deleteArchive: 0 }
+            backend.startExtract(JSON.stringify(names), JSON.stringify({ dest: d.dest, update: 0, overwrite: d.overwrite || 0, paths: 0, keepBroken: d.keepBroken, subfolders: d.multiple && d.subfolders }))
+        }
+    }
+    function doDelete() {
+        var names = table.targetNames()
+        if (names.length === 0) return
+        var what = names.length === 1 ? "\"" + names[0] + "\"" : names.length + " selected items"
+        if (backend.inArchive) {
+            confirm.ask("Delete files", "Do you want to delete " + what + " from the archive?\nThis cannot be undone.", function () { backend.startDelete(JSON.stringify(names)) })
+        } else {
+            var s = parseOr(backend.settings(), {})
+            if (s.confirmDelete === false) backend.startDelete(JSON.stringify(names))
+            else confirm.ask("Delete files", "Do you want to move " + what + " to the trash?", function () { backend.startDelete(JSON.stringify(names)) })
+        }
+    }
+    function doView() {
+        var n = table.currentName()
+        var r = table.rows[table.currentIndex]
+        if (!r || r.up || r.d) return
+        backend.startView(n)
+    }
+    function activate(name) {
+        var res = parseOr(backend.activate(name), {})
+        if (res.action === "external") Qt.openUrlExternally(res.url)
+    }
+    function selectGroup(kind) {
+        if (kind === "invert") { table.invertSelection(); return }
+        textPrompt.ask(kind === "select" ? "Select group" : "Deselect group", "Mask:", "*.*", function (mask) {
+            var names = parseOr(backend.matchMask(mask), [])
+            table.addToSelection(names, kind === "select")
+        })
+    }
+    function refreshFavorites() { root.favorites = parseOr(backend.settings(), {}).favorites || [] }
+
+    function jobFinished(kind, ok, message, data) {
+        progressWin.close()
+        var cancelled = message === "cancelled"
+        if (kind === "view") {
+            if (ok) viewer.openFile(parseOr(data, {}))
+        } else if (kind === "external") {
+            if (ok) Qt.openUrlExternally(parseOr(data, {}).url)
+        } else if (kind === "info") {
+            if (ok) { infoDialog.show(parseOr(data, {})); return }
+        } else if (kind === "find") {
+            findDialog.setResults(parseOr(data, []))
+            return
+        } else if (kind === "benchmark") {
+            if (ok) { messages.showText("Benchmark", parseOr(data, {}).text || "", false); return }
+        } else if (kind === "test") {
+            if (!cancelled) {
+                messages.showList(ok ? "Test archive" : "Diagnostic messages", message, parseOr(data, []), root.headless)
+                return
+            }
+        } else if (kind === "extract") {
+            var d = parseOr(data, {})
+            if (ok) {
+                if (root.lastExtract.openAfter && d.dest) Qt.openUrlExternally("file://" + d.dest)
+                if (root.lastExtract.deleteArchive === 1 && d.archives && d.archives.length && !backend.inArchive) {
+                    confirm.ask("Delete archive", "Extraction finished. Do you want to move the extracted archive(s) to the trash?\n" + d.archives.join("\n"),
+                                function () { backend.trashPaths(JSON.stringify(d.archives)); root.finishHeadless() },
+                                function () { root.finishHeadless() })
+                    return
+                }
+            }
+        } else if (kind === "open" && !ok && root.startup.mode === "browse" && !cancelled) {
+            messages.showList("Diagnostic messages", message, [], false)
+            return
+        }
+        if (!ok && !cancelled && kind !== "view" && kind !== "external") {
+            var list = parseOr(data, [])
+            messages.showList("Diagnostic messages", message, Array.isArray(list) ? list : [], root.headless)
+            return
+        }
+        finishHeadless()
+    }
+
+    // ---------- actions ----------
+
+    Action { id: actAdd; text: "&Add"; icon.name: "archive-insert"; shortcut: "Alt+A"; onTriggered: root.doAdd() }
+    Action { id: actExtract; text: "&Extract To"; icon.name: "archive-extract"; shortcut: "Alt+E"; onTriggered: root.doExtract(true) }
+    Action { id: actExtractNow; text: "Extract &without confirmation"; icon.name: "archive-extract"; shortcut: "Alt+W"; onTriggered: root.doExtract(false) }
+    Action { id: actTest; text: "&Test"; icon.name: "checkmark"; shortcut: "Alt+T"; onTriggered: backend.startTest(root.sel()) }
+    Action { id: actView; text: "&View"; icon.name: "document-preview"; shortcut: "Alt+V"; onTriggered: root.doView() }
+    Action { id: actDelete; text: "&Delete"; icon.name: "edit-delete"; shortcut: "Del"; onTriggered: root.doDelete() }
+    Action { id: actRename; text: "&Rename"; icon.name: "edit-rename"; shortcut: "F2"; onTriggered: table.startRename() }
+    Action { id: actFind; text: "&Find"; icon.name: "edit-find"; shortcut: "F3"; onTriggered: findDialog.open() }
+    Action { id: actWizard; text: "&Wizard"; icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: wizard.start() }
+    Action { id: actInfo; text: "&Info"; icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
+    Action { id: actRepair; text: "&Repair"; icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
+    Action { id: actUp; text: "Up one level"; icon.name: "go-up"; shortcut: "Alt+Up"; onTriggered: backend.goUp() }
+    Action { id: actRefresh; text: "&Refresh"; icon.name: "view-refresh"; shortcut: "F5"; onTriggered: backend.refresh() }
+    Action { id: actOpen; text: "&Open archive..."; icon.name: "document-open"; shortcut: "Ctrl+O"; onTriggered: openArchivePicker.open() }
+    Action { id: actPassword; text: "Set default &password..."; icon.name: "document-encrypt"; shortcut: "Ctrl+P"; onTriggered: defaultPassword.ask() }
+    Action { id: actCopy; text: "&Copy files to clipboard"; icon.name: "edit-copy"; shortcut: "Ctrl+C"; onTriggered: backend.copyFiles(root.sel()) }
+    Action { id: actCopyNames; text: "Copy full &names to clipboard"; shortcut: "Ctrl+Shift+C"; onTriggered: backend.copyNames(root.sel()) }
+    Action { id: actPaste; text: "&Paste files from clipboard"; icon.name: "edit-paste"; shortcut: "Ctrl+V"; onTriggered: root.addExternal(root.parseOr(backend.pastePaths(), [])) }
+    Action { id: actSelectAll; text: "Select &all"; icon.name: "edit-select-all"; shortcut: "Ctrl+A"; onTriggered: table.selectAll() }
+    Action { id: actNewFolder; text: "Create a new &folder"; icon.name: "folder-new"; shortcut: "F7"; enabled: !backend.inArchive; onTriggered: textPrompt.ask("Create a new folder", "Folder name:", "New folder", function (n) { backend.makeDir(backend.location, n) }) }
+    Action { id: actQuit; text: "E&xit"; icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
+    Action { id: actSettings; text: "&Settings..."; icon.name: "configure"; shortcut: "Ctrl+S"; onTriggered: settingsDialog.openSettings() }
+    Action { id: actAddFav; text: "&Add to favorites..."; icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
+    Action { id: actBenchmark; text: "&Benchmark"; icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
+
+    // ---------- menus ----------
+
+    menuBar: MenuBar {
+        Menu {
+            title: "&File"
+            MenuItem { action: actOpen }
+            MenuItem { action: actPassword }
+            MenuSeparator {}
+            MenuItem { action: actCopy }
+            MenuItem { action: actPaste }
+            MenuItem { action: actCopyNames }
+            MenuSeparator {}
+            MenuItem { action: actSelectAll }
+            MenuItem { text: "Select group\tGray +"; onTriggered: root.selectGroup("select") }
+            MenuItem { text: "Deselect group\tGray -"; onTriggered: root.selectGroup("deselect") }
+            MenuItem { text: "Invert selection\tGray *"; onTriggered: root.selectGroup("invert") }
+            MenuSeparator {}
+            MenuItem { action: actNewFolder }
+            MenuSeparator {}
+            MenuItem { action: actQuit }
+        }
+        Menu {
+            title: "&Commands"
+            MenuItem { action: actAdd; text: "Add files to archive" }
+            MenuItem { action: actExtract; text: "Extract to the specified folder" }
+            MenuItem { action: actTest; text: "Test archived files" }
+            MenuItem { action: actView; text: "View file" }
+            MenuItem { action: actDelete; text: "Delete files" }
+            MenuItem { action: actRename; text: "Rename file" }
+            MenuSeparator {}
+            MenuItem { action: actExtractNow }
+            MenuItem { action: actInfo; text: "Show information" }
+        }
+        Menu {
+            title: "Tool&s"
+            MenuItem { action: actWizard }
+            MenuItem { action: actFind; text: "Find files" }
+            MenuItem { action: actRepair; text: "Repair archive" }
+            MenuSeparator {}
+            MenuItem { action: actBenchmark }
+        }
+        Menu {
+            id: favMenu
+            title: "Fav&orites"
+            onAboutToShow: root.refreshFavorites()
+            MenuItem { action: actAddFav }
+            MenuItem { text: "&Organize favorites..."; onTriggered: favoritesDialog.openList() }
+            MenuSeparator {}
+            Instantiator {
+                model: root.favorites
+                delegate: MenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    icon.name: modelData.path.indexOf(".") > 0 && backend.isArchiveName(modelData.path) ? "package-x-generic" : "folder"
+                    onTriggered: backend.navigate(modelData.path)
+                }
+                onObjectAdded: (index, object) => favMenu.insertItem(index + 3, object)
+                onObjectRemoved: (index, object) => favMenu.removeItem(object)
+            }
+        }
+        Menu {
+            title: "O&ptions"
+            MenuItem { action: actSettings }
+            MenuSeparator {}
+            MenuItem { text: "Show &hidden files"; checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+            MenuItem { text: "&Flat folders view"; checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
+            MenuSeparator {}
+            MenuItem { action: actRefresh }
+        }
+        Menu {
+            title: "&Help"
+            MenuItem { text: "&Keyboard shortcuts"; icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
+            MenuItem { text: "&About QRAR"; icon.name: "help-about"; onTriggered: messages.showText("About QRAR", "QRAR 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+        }
+    }
+
+    readonly property string shortcutHelp: "Alt+A\tAdd files to archive\nAlt+E\tExtract to the specified folder\nAlt+W\tExtract without confirmation\nAlt+T\tTest archived files\nAlt+V\tView file\nDel\tDelete files\nF2\tRename\nF3\tFind files\nAlt+I\tShow information\nAlt+R\tRepair archive\nAlt+Z\tWizard\nAlt+B\tBenchmark\nEnter\tOpen folder / archive / file\nBackspace\tUp one level\nInsert\tSelect and move down\nSpace\tToggle selection\nGray + / - / *\tSelect / deselect / invert group\nCtrl+A\tSelect all\nCtrl+C / Ctrl+V\tCopy / paste files\nCtrl+O\tOpen archive\nCtrl+P\tSet default password\nCtrl+F\tAdd to favorites\nCtrl+S\tSettings\nF5\tRefresh\nF7\tCreate a new folder"
+
+    // ---------- toolbar + address bar ----------
+
+    header: ColumnLayout {
+        spacing: 0
+        ToolBar {
+            Layout.fillWidth: true
+            RowLayout {
+                spacing: 2
+                Repeater {
+                    model: [actAdd, actExtract, actTest, actView, actDelete, actFind, actWizard, actInfo, actRepair]
+                    delegate: ToolButton {
+                        required property var modelData
+                        action: modelData
+                        text: modelData.text.replace("&", "")
+                        display: AbstractButton.TextUnderIcon
+                        icon.width: 32
+                        icon.height: 32
+                        Layout.preferredWidth: Math.max(implicitWidth, 64)
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 700
+                        ToolTip.text: modelData.text.replace("&", "") + "  (" + modelData.shortcut + ")"
+                    }
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 4
+            spacing: 4
+            ToolButton {
+                action: actUp
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.text: "Up one level (Backspace)"
+            }
+            Kirigami.Icon {
+                source: backend.inArchive ? "package-x-generic" : "folder"
+                implicitWidth: 20
+                implicitHeight: 20
+            }
+            ComboBox {
+                id: address
+                Layout.fillWidth: true
+                editable: true
+                textRole: "label"
+                property var choices: []
+                model: choices
+                onPressedChanged: if (pressed) choices = root.parseOr(backend.pathChoices(), [])
+                Component.onCompleted: editText = backend.location
+                Connections {
+                    target: backend
+                    function onLocationChanged() { address.editText = backend.location }
+                }
+                onAccepted: backend.navigate(editText)
+                onActivated: (i) => { if (choices[i]) backend.navigate(choices[i].path) }
+                delegate: ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    width: address.width
+                    text: modelData.label
+                    icon.name: modelData.icon
+                    leftPadding: 8 + (modelData.depth || 0) * 12
+                    highlighted: address.highlightedIndex === index
+                }
+            }
+        }
+    }
+
+    // ---------- file list (+ comment panel) ----------
+
+    SplitView {
+        anchors.fill: parent
+        orientation: Qt.Horizontal
+        FileTable {
+            id: table
+            SplitView.fillWidth: true
+            rows: root.parseOr(backend.rows, [])
+            inArchive: backend.inArchive
+            sortColumn: backend.sortColumn
+            sortAscending: backend.sortAscending
+            focus: true
+            onActivated: (name) => root.activate(name)
+            onSortRequested: (c) => backend.setSort(c)
+            onRenameRequested: (o, n) => backend.startRename(o, n)
+            onGroupKey: (k) => root.selectGroup(k)
+            onContextMenuRequested: (x, y) => contextMenu.popup(table, x, y)
+            onDragOutRequested: table.beginDrag(root.parseOr(backend.prepareDrag(JSON.stringify(table.targetNames())), []))
+            onFilesDropped: (urls) => {
+                var paths = root.parseOr(backend.urlPaths(JSON.stringify(urls)), [])
+                if (!backend.inArchive && paths.length === 1 && backend.isArchiveName(paths[0])) backend.navigate(paths[0])
+                else root.addExternal(paths)
+            }
+        }
+        Pane {
+            visible: backend.comment.length > 0
+            SplitView.preferredWidth: 260
+            padding: 6
+            ScrollView {
+                anchors.fill: parent
+                TextArea {
+                    readOnly: true
+                    wrapMode: Text.Wrap
+                    text: backend.comment
+                    font.family: "monospace"
+                }
+            }
+        }
+    }
+
+    footer: ToolBar {
+        RowLayout {
+            anchors.fill: parent
+            spacing: 6
+            ToolButton {
+                icon.name: backend.hasPassword ? "document-encrypt" : "document-decrypt"
+                icon.color: backend.hasPassword ? Kirigami.Theme.negativeTextColor : sys.text
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                onClicked: defaultPassword.ask()
+                ToolTip.visible: hovered
+                ToolTip.text: backend.hasPassword ? "A password is set. Click to change it." : "Set default password (Ctrl+P)"
+            }
+            Kirigami.Icon {
+                source: backend.inArchive ? (backend.writable ? "package-x-generic" : "object-locked") : "drive-harddisk"
+                implicitWidth: 16
+                implicitHeight: 16
+            }
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: table.selCount > 0 ? backend.selectionText(JSON.stringify(table.selectedNames())) : ""
+            }
+            Rectangle { width: 1; Layout.fillHeight: true; Layout.margins: 4; color: sys.mid }
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: backend.totalText
+            }
+        }
+    }
+
+    Menu {
+        id: contextMenu
+        MenuItem { action: actView; text: "View file" }
+        MenuItem { action: actDelete; text: backend.inArchive ? "Delete files" : "Move to trash" }
+        MenuItem { action: actRename; text: "Rename" }
+        MenuSeparator {}
+        MenuItem { action: actAdd; text: "Add files to archive..." }
+        MenuItem { action: actExtract; text: "Extract to the specified folder..." }
+        MenuItem { action: actExtractNow }
+        MenuItem { action: actTest; text: "Test archived files" }
+        MenuSeparator {}
+        MenuItem { action: actCopy }
+        MenuItem { action: actCopyNames }
+        MenuItem { action: actNewFolder }
+        MenuSeparator {}
+        MenuItem { action: actInfo; text: "Show information" }
+        MenuItem { action: actSelectAll }
+    }
+
+    // ---------- pickers ----------
+
+    FileDialog {
+        id: openArchivePicker
+        title: "Open archive"
+        nameFilters: ["Archives (*.7z *.zip *.rar *.tar *.gz *.tgz *.bz2 *.tbz2 *.xz *.txz *.zst *.tzst *.cab *.iso *.jar *.wim *.cpio *.arj *.lzh *.001)", "All files (*)"]
+        onAccepted: backend.navigate(selectedFile.toString())
+    }
+    FileDialog {
+        id: addFilesPicker
+        title: "Select files to add"
+        fileMode: FileDialog.OpenFiles
+        currentFolder: "file://" + root.parseOr(backend.settings(), {}).lastDir
+        onAccepted: {
+            var u = []
+            for (var i = 0; i < selectedFiles.length; i++) u.push(selectedFiles[i].toString())
+            root.addExternal(root.parseOr(backend.urlPaths(JSON.stringify(u)), []))
+        }
+    }
+
+    // ---------- dialogs ----------
+
+    AddDialog { id: addDialog; transientParent: root.ownerWindow; backendRef: backend; onRejected: root.finishHeadless() }
+    ExtractDialog {
+        id: extractDialog
+        transientParent: root.ownerWindow
+        backendRef: backend
+        onRejected: root.finishHeadless()
+        onStartRequested: (names, opts) => {
+            root.lastExtract = opts
+            backend.startExtract(JSON.stringify(names), JSON.stringify(opts))
+        }
+    }
+    ProgressWindow { id: progressWin; transientParent: root.ownerWindow; backendRef: backend; mainWindow: root }
+    PasswordDialog { id: passwordDialog; transientParent: null; backendRef: backend }
+    ReplaceDialog { id: replaceDialog; transientParent: null; backendRef: backend }
+    InfoDialog { id: infoDialog; transientParent: root.ownerWindow; onRejected: root.finishHeadless() }
+    FindDialog { id: findDialog; transientParent: root.ownerWindow; backendRef: backend }
+    ViewerWindow { id: viewer; backendRef: backend }
+    WizardDialog {
+        id: wizard
+        transientParent: root.ownerWindow
+        backendRef: backend
+        onExtractArchive: (path) => {
+            backend.navigate(path.substring(0, path.lastIndexOf("/")) || "/")
+            var name = path.substring(path.lastIndexOf("/") + 1)
+            extractDialog.openFor([path], root.parseOr(backend.extractDefaults(JSON.stringify([name])), {}))
+        }
+        onCreateArchive: (paths, archive) => {
+            var d = root.parseOr(backend.addDefaults("[]", JSON.stringify(paths)), {})
+            if (archive) { d.archive = archive; d.existing = true }
+            addDialog.openWith(d)
+        }
+    }
+    SettingsDialog { id: settingsDialog; transientParent: root.ownerWindow; backendRef: backend }
+    MessagesDialog { id: messages; transientParent: root.ownerWindow; onClosedForQuit: root.finishHeadless() }
+    FavoritesDialog { id: favoritesDialog; transientParent: root.ownerWindow; backendRef: backend; onChanged: root.refreshFavorites() }
+    TextPrompt { id: textPrompt; transientParent: root.ownerWindow }
+
+    TextPrompt {
+        id: defaultPassword
+        transientParent: root.ownerWindow
+        function ask() {
+            askPassword("Default password", "Password used for all archives in this session (leave empty to clear):", function (pw) { backend.setDefaultPassword(pw) })
+        }
+    }
+
+    DialogWindow {
+        id: confirm
+        transientParent: root.ownerWindow
+        title: "QRAR"
+        width: 420
+        property var onYes: null
+        property var onNo: null
+        function ask(t, text, yes, no) {
+            title = t
+            msg.text = text
+            onYes = yes
+            onNo = no || null
+            open()
+        }
+        onRejected: if (onNo) onNo()
+        RowLayout {
+            spacing: 12
+            Kirigami.Icon { source: "dialog-question"; implicitWidth: 48; implicitHeight: 48; Layout.alignment: Qt.AlignTop }
+            Label { id: msg; Layout.fillWidth: true; wrapMode: Text.Wrap }
+        }
+        buttons: [
+            Button { text: "&Yes"; highlighted: true; onClicked: { var f = confirm.onYes; confirm.accept(); if (f) f() } },
+            Button { text: "&No"; onClicked: confirm.close() }
+        ]
+    }
+
+    DialogWindow {
+        id: tempPrompt
+        transientParent: root.ownerWindow
+        title: "File modified"
+        width: 440
+        property var info: ({})
+        function ask(i) {
+            info = i
+            open()
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "\"" + tempPrompt.info.name + "\" was modified.\nDo you want to update it in the archive " + tempPrompt.info.archive + "?"
+        }
+        buttons: [
+            Button { text: "&Update"; highlighted: true; onClicked: { tempPrompt.accept(); backend.updateTemp(JSON.stringify(tempPrompt.info)) } },
+            Button { text: "&No"; onClicked: tempPrompt.close() }
+        ]
+    }
+
+    // ---------- startup / command line ----------
+
+    Component.onCompleted: {
+        root.startup = root.parseOr(backend.startup(), { mode: "browse" })
+        var s = root.startup
+        var files = s.files || []
+        function dirOf(p) { return p.substring(0, p.lastIndexOf("/")) || "/" }
+        if (s.mode === "add") {
+            root.addExternal(files)
+        } else if (s.mode === "addto") {
+            var d = root.parseOr(backend.addDefaults("[]", JSON.stringify(files)), {})
+            d.archive = s.archive
+            var dot = s.archive.toLowerCase()
+            var fmts = root.parseOr(backend.formats(), [])
+            for (var i = 0; i < fmts.length; i++) if (dot.endsWith(fmts[i].ext)) d.format = fmts[i].id
+            backend.startAdd(JSON.stringify(d))
+        } else if (s.mode === "extract" && files.length) {
+            backend.navigate(dirOf(files[0]))
+            var names = files.map(function (f) { return f.substring(f.lastIndexOf("/") + 1) })
+            var ed = root.parseOr(backend.extractDefaults(JSON.stringify(names)), {})
+            extractDialog.openFor(files, ed)
+        } else if ((s.mode === "extracthere" || s.mode === "extractsub") && files.length) {
+            backend.navigate(dirOf(files[0]))
+            var sets = root.parseOr(backend.settings(), {})
+            root.lastExtract = { openAfter: false, deleteArchive: 0 }
+            backend.startExtract(JSON.stringify(files), JSON.stringify({
+                dest: dirOf(files[0]), update: 0, overwrite: sets.overwrite || 0, paths: 0,
+                keepBroken: false, subfolders: s.mode === "extractsub"
+            }))
+        } else if (root.headless) {
+            Qt.quit()
+        }
+        refreshFavorites()
+        table.forceActiveFocus()
+    }
+}

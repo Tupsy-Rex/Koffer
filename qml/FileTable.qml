@@ -1,0 +1,433 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+// Details-view file list: sortable/resizable columns, Ctrl/Shift/Insert selection, type-ahead,
+// inline rename, drag out to the file manager and drop in from it.
+FocusScope {
+    id: ft
+    property var rows: []
+    property bool inArchive: false
+    property int sortColumn: 0
+    property bool sortAscending: true
+    readonly property var colTitles: ["Name", "Size", "Packed", "Type", "Modified", "CRC32"]
+    readonly property var columns: inArchive ? [0, 1, 2, 3, 4, 5] : [0, 1, 3, 4]
+    property var widths: [320, 110, 110, 170, 130, 80]
+    readonly property int totalWidth: {
+        var w = 0
+        for (var i = 0; i < columns.length; i++) w += widths[columns[i]]
+        return w
+    }
+    readonly property int rowHeight: Math.max(22, fontMetrics.height + 6)
+    property var selected: ({})
+    property int selCount: 0
+    property int currentIndex: 0
+    property int anchorIndex: 0
+    property string typed: ""
+
+    signal activated(string name)
+    signal contextMenuRequested(real x, real y)
+    signal dragOutRequested
+    signal filesDropped(var urls)
+    signal renameRequested(string oldName, string newName)
+    signal sortRequested(int column)
+    signal groupKey(string kind)
+
+    SystemPalette { id: sys; colorGroup: SystemPalette.Active }
+    FontMetrics { id: fontMetrics }
+
+    function cellText(r, c) {
+        switch (c) {
+        case 0: return r.n + (r.e ? "*" : "")
+        case 1: return r.s
+        case 2: return r.p
+        case 3: return r.t
+        case 4: return r.m
+        case 5: return r.c
+        }
+        return ""
+    }
+    function selectedNames() {
+        var out = []
+        for (var i = 0; i < rows.length; i++)
+            if (!rows[i].up && selected[rows[i].n] === true) out.push(rows[i].n)
+        return out
+    }
+    function recount() {
+        var c = 0
+        for (var k in selected) if (selected[k] === true) c++
+        selCount = c
+    }
+    function setSelection(names) {
+        var s = {}
+        for (var i = 0; i < names.length; i++) s[names[i]] = true
+        selected = s
+        recount()
+    }
+    function addToSelection(names, on) {
+        var s = Object.assign({}, selected)
+        for (var i = 0; i < names.length; i++) s[names[i]] = on
+        selected = s
+        recount()
+    }
+    function clearSelection() { setSelection([]) }
+    function selectAll() {
+        var n = []
+        for (var i = 0; i < rows.length; i++) if (!rows[i].up) n.push(rows[i].n)
+        setSelection(n)
+    }
+    function invertSelection() {
+        var n = []
+        for (var i = 0; i < rows.length; i++) if (!rows[i].up && selected[rows[i].n] !== true) n.push(rows[i].n)
+        setSelection(n)
+    }
+    function toggle(i) {
+        var r = rows[i]
+        if (!r || r.up) return
+        addToSelection([r.n], selected[r.n] !== true)
+    }
+    function selectRange(a, b) {
+        var lo = Math.min(a, b), hi = Math.max(a, b), n = []
+        for (var i = lo; i <= hi; i++) if (rows[i] && !rows[i].up) n.push(rows[i].n)
+        setSelection(n)
+    }
+    function setCurrent(i, mods) {
+        if (rows.length === 0) return
+        i = Math.max(0, Math.min(rows.length - 1, i))
+        currentIndex = i
+        list.positionViewAtIndex(i, ListView.Contain)
+        if (mods & Qt.ShiftModifier) {
+            selectRange(anchorIndex, i)
+        } else if (!(mods & Qt.ControlModifier)) {
+            anchorIndex = i
+            if (rows[i].up) clearSelection()
+            else setSelection([rows[i].n])
+        }
+    }
+    function currentName() { return rows[currentIndex] ? rows[currentIndex].n : "" }
+    // Names to act on: the selection, or the focused item if nothing is selected.
+    function targetNames() {
+        var s = selectedNames()
+        if (s.length === 0 && rows[currentIndex] && !rows[currentIndex].up) s = [rows[currentIndex].n]
+        return s
+    }
+    function focusNames(names) {
+        var idx = -1
+        if (names.length > 0)
+            for (var i = 0; i < rows.length; i++) if (rows[i].n === names[0]) { idx = i; break }
+        if (idx >= 0) {
+            currentIndex = idx
+            anchorIndex = idx
+            setSelection(names)
+            list.positionViewAtIndex(idx, ListView.Center)
+        } else {
+            currentIndex = 0
+            anchorIndex = 0
+            clearSelection()
+            list.positionViewAtBeginning()
+        }
+        ft.forceActiveFocus()
+    }
+    onRowsChanged: {
+        var keep = []
+        for (var i = 0; i < rows.length; i++) if (selected[rows[i].n] === true) keep.push(rows[i].n)
+        setSelection(keep)
+        if (currentIndex >= rows.length) currentIndex = Math.max(0, rows.length - 1)
+    }
+
+    function startRename() {
+        var r = rows[currentIndex]
+        if (!r || r.up) return
+        list.positionViewAtIndex(currentIndex, ListView.Contain)
+        var item = list.itemAtIndex(currentIndex)
+        if (!item) return
+        var p = item.mapToItem(ft, 22, 0)
+        renameField.oldName = r.n
+        renameField.text = r.n
+        renameField.x = p.x
+        renameField.y = p.y
+        renameField.width = Math.max(160, widths[0] - 24)
+        renameField.visible = true
+        renameField.forceActiveFocus()
+        var dot = r.d ? -1 : r.n.lastIndexOf(".")
+        renameField.select(0, dot > 0 ? dot : r.n.length)
+    }
+
+    function beginDrag(urls) {
+        if (urls.length === 0) return
+        dragProxy.Drag.mimeData = { "text/uri-list": urls.join("\r\n") + "\r\n" }
+        dragProxy.Drag.active = true
+    }
+
+    Item {
+        id: dragProxy
+        Drag.dragType: Drag.Automatic
+        Drag.supportedActions: Qt.CopyAction
+        Drag.proposedAction: Qt.CopyAction
+        Drag.onDragFinished: dragProxy.Drag.active = false
+    }
+
+    Timer { id: typeTimer; interval: 900; onTriggered: ft.typed = "" }
+
+    Keys.onPressed: (e) => {
+        var page = Math.max(1, Math.floor(list.height / rowHeight) - 1)
+        var m = e.modifiers
+        switch (e.key) {
+        case Qt.Key_Up: setCurrent(currentIndex - 1, m); break
+        case Qt.Key_Down: setCurrent(currentIndex + 1, m); break
+        case Qt.Key_PageUp: setCurrent(currentIndex - page, m); break
+        case Qt.Key_PageDown: setCurrent(currentIndex + page, m); break
+        case Qt.Key_Home: setCurrent(0, m); break
+        case Qt.Key_End: setCurrent(rows.length - 1, m); break
+        case Qt.Key_Return:
+        case Qt.Key_Enter: if (currentName() !== "") activated(currentName()); break
+        case Qt.Key_Backspace: activated(".."); break
+        case Qt.Key_Insert:
+            toggle(currentIndex)
+            setCurrent(currentIndex + 1, Qt.ControlModifier)
+            break
+        case Qt.Key_Space: toggle(currentIndex); break
+        case Qt.Key_Plus: groupKey("select"); break
+        case Qt.Key_Minus: groupKey("deselect"); break
+        case Qt.Key_Asterisk: groupKey("invert"); break
+        default:
+            if (e.text.length === 1 && e.text >= " " && !(m & (Qt.ControlModifier | Qt.AltModifier))) {
+                typed += e.text.toLowerCase()
+                typeTimer.restart()
+                for (var i = 0; i < rows.length; i++) {
+                    if (!rows[i].up && rows[i].n.toLowerCase().indexOf(typed) === 0) { setCurrent(i, 0); break }
+                }
+            } else {
+                return
+            }
+        }
+        e.accepted = true
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            id: header
+            Layout.fillWidth: true
+            implicitHeight: ft.rowHeight + 2
+            color: sys.button
+            clip: true
+            Row {
+                x: -list.contentX
+                Repeater {
+                    model: ft.columns
+                    delegate: Item {
+                        id: hcell
+                        required property int modelData
+                        width: ft.widths[modelData]
+                        height: header.height
+                        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: sys.mid }
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: sys.mid }
+                        Label {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 16
+                            verticalAlignment: Text.AlignVCenter
+                            horizontalAlignment: (hcell.modelData === 1 || hcell.modelData === 2) ? Text.AlignRight : Text.AlignLeft
+                            text: ft.colTitles[hcell.modelData]
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: ft.sortColumn === hcell.modelData
+                            text: ft.sortAscending ? "▴" : "▾"
+                            opacity: 0.7
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.rightMargin: 5
+                            onClicked: ft.sortRequested(hcell.modelData)
+                        }
+                        MouseArea {
+                            property real startX: 0
+                            property real startW: 0
+                            anchors.right: parent.right
+                            width: 7
+                            height: parent.height
+                            cursorShape: Qt.SplitHCursor
+                            onPressed: (m) => { startX = mapToItem(ft, m.x, 0).x; startW = ft.widths[hcell.modelData] }
+                            onPositionChanged: (m) => {
+                                if (!pressed) return
+                                var w = Math.max(40, startW + mapToItem(ft, m.x, 0).x - startX)
+                                var copy = ft.widths.slice()
+                                copy[hcell.modelData] = w
+                                ft.widths = copy
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: ft.rows
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalAndVerticalFlick
+            contentWidth: Math.max(width, ft.totalWidth)
+            reuseItems: true
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            Rectangle {
+                parent: list
+                anchors.fill: parent
+                z: -1
+                color: sys.base
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onPressed: (m) => {
+                        ft.forceActiveFocus()
+                        if (!(m.modifiers & Qt.ControlModifier)) ft.clearSelection()
+                        if (m.button === Qt.RightButton) {
+                            var p = mapToItem(ft, m.x, m.y)
+                            ft.contextMenuRequested(p.x, p.y)
+                        }
+                    }
+                }
+            }
+
+            delegate: Rectangle {
+                id: rowItem
+                required property var modelData
+                required property int index
+                readonly property bool isSel: ft.selCount >= 0 && ft.selected[modelData.n] === true && !modelData.up
+                readonly property bool isCur: index === ft.currentIndex
+                width: list.contentWidth
+                height: ft.rowHeight
+                color: isSel ? sys.highlight : (index % 2 ? sys.alternateBase : sys.base)
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.width: 1
+                    border.color: rowItem.isSel ? sys.highlightedText : sys.highlight
+                    opacity: 0.6
+                    visible: rowItem.isCur && ft.activeFocus
+                }
+
+                Row {
+                    height: parent.height
+                    Repeater {
+                        model: ft.columns
+                        delegate: Item {
+                            id: cell
+                            required property int modelData
+                            width: ft.widths[modelData]
+                            height: rowItem.height
+                            Kirigami.Icon {
+                                id: icon
+                                visible: cell.modelData === 0
+                                source: rowItem.modelData.i
+                                width: 16
+                                height: 16
+                                x: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                selected: rowItem.isSel
+                            }
+                            Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: cell.modelData === 0 ? 26 : 6
+                                anchors.rightMargin: 6
+                                verticalAlignment: Text.AlignVCenter
+                                horizontalAlignment: (cell.modelData === 1 || cell.modelData === 2) ? Text.AlignRight : Text.AlignLeft
+                                text: ft.cellText(rowItem.modelData, cell.modelData)
+                                color: rowItem.isSel ? sys.highlightedText : sys.text
+                                elide: cell.modelData === 0 ? Text.ElideMiddle : Text.ElideRight
+                                font.family: cell.modelData === 5 ? "monospace" : Qt.application.font.family
+                            }
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: ma
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    property point pressAt
+                    property bool dragged: false
+                    property bool pendingSingle: false
+                    onPressed: (m) => {
+                        ft.forceActiveFocus()
+                        renameField.visible = false
+                        pressAt = Qt.point(m.x, m.y)
+                        dragged = false
+                        pendingSingle = false
+                        if (m.button === Qt.RightButton) {
+                            if (!rowItem.isSel) ft.setCurrent(rowItem.index, 0)
+                            var p = mapToItem(ft, m.x, m.y)
+                            ft.contextMenuRequested(p.x, p.y)
+                            return
+                        }
+                        if (m.modifiers & Qt.ControlModifier) {
+                            ft.currentIndex = rowItem.index
+                            ft.anchorIndex = rowItem.index
+                            ft.toggle(rowItem.index)
+                        } else if (m.modifiers & Qt.ShiftModifier) {
+                            ft.setCurrent(rowItem.index, Qt.ShiftModifier)
+                        } else if (rowItem.isSel && ft.selCount > 1) {
+                            pendingSingle = true
+                            ft.currentIndex = rowItem.index
+                        } else {
+                            ft.setCurrent(rowItem.index, 0)
+                        }
+                    }
+                    onReleased: if (pendingSingle && !dragged) ft.setCurrent(rowItem.index, 0)
+                    onPositionChanged: (m) => {
+                        if (!pressed || dragged || rowItem.modelData.up || !(pressedButtons & Qt.LeftButton)) return
+                        if (Math.abs(m.x - pressAt.x) + Math.abs(m.y - pressAt.y) > 10) {
+                            dragged = true
+                            if (!rowItem.isSel) ft.setCurrent(rowItem.index, 0)
+                            ft.dragOutRequested()
+                        }
+                    }
+                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(rowItem.modelData.n) }
+                }
+            }
+        }
+    }
+
+    DropArea {
+        anchors.fill: parent
+        onEntered: (drag) => {
+            if (drag.source === dragProxy || !drag.hasUrls) drag.accepted = false
+            else drag.accept(Qt.CopyAction)
+        }
+        onDropped: (drop) => {
+            if (drop.source === dragProxy || !drop.hasUrls) return
+            drop.accept(Qt.CopyAction)
+            var u = []
+            for (var i = 0; i < drop.urls.length; i++) u.push(drop.urls[i].toString())
+            ft.filesDropped(u)
+        }
+    }
+
+    TextField {
+        id: renameField
+        property string oldName: ""
+        visible: false
+        z: 10
+        height: ft.rowHeight + 4
+        onAccepted: {
+            visible = false
+            if (text !== oldName && text.length > 0) ft.renameRequested(oldName, text)
+            ft.forceActiveFocus()
+        }
+        Keys.onEscapePressed: { visible = false; ft.forceActiveFocus() }
+        onActiveFocusChanged: if (!activeFocus) visible = false
+    }
+}

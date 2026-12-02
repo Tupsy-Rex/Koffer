@@ -1,0 +1,296 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+
+// "Archive name and parameters"
+DialogWindow {
+    id: dlg
+    property var backendRef
+    property var d: ({})
+    property var formats: []
+    property string password: ""
+    property bool encryptNames: false
+    property bool zipLegacy: false
+    readonly property var fmt: {
+        for (var i = 0; i < formats.length; i++) if (formats[i].id === formatId) return formats[i]
+        return { password: false, encryptNames: false, solid: false, volumes: false, dict: false, recovery: false, lock: false }
+    }
+    property string formatId: "7z"
+    readonly property bool fixedArchive: d.intoArchive === true || d.existing === true
+
+    title: "Archive name and parameters"
+    width: 620
+    height: 500
+
+    function extFor(id) {
+        for (var i = 0; i < formats.length; i++) if (formats[i].id === id) return formats[i].ext
+        return ""
+    }
+    function stripKnownExt(name) {
+        var lower = name.toLowerCase()
+        var exts = formats.map(function (f) { return f.ext }).sort(function (a, b) { return b.length - a.length })
+        for (var i = 0; i < exts.length; i++) if (lower.endsWith(exts[i])) return name.substring(0, name.length - exts[i].length)
+        return name
+    }
+    function setFormat(id) {
+        formatId = id
+        if (!fixedArchive) archiveName.text = stripKnownExt(archiveName.text) + extFor(id)
+    }
+
+    function openWith(data) {
+        d = data
+        formats = JSON.parse(backendRef.formats())
+        formatId = data.format || "7z"
+        archiveName.text = data.archive || ""
+        method.currentIndex = data.level !== undefined ? data.level : 3
+        update.currentIndex = 0
+        dict.currentIndex = 0
+        volume.editText = ""
+        password = data.password || ""
+        encryptNames = false
+        zipLegacy = false
+        delAfter.checked = false
+        solid.checked = false
+        testAfter.checked = false
+        lock.checked = false
+        recovery.checked = false
+        filesArea.text = (data.items || []).join("\n")
+        excludes.text = ""
+        tabs.currentIndex = 0
+        open()
+        archiveName.forceActiveFocus()
+    }
+
+    function spec() {
+        var items = filesArea.text.split("\n").map(function (s) { return s.trim() }).filter(function (s) { return s.length > 0 })
+        return {
+            archive: archiveName.text, format: formatId, level: method.currentIndex,
+            dict: dict.currentIndex > 0 ? dict.currentText : "", update: update.currentIndex,
+            deleteAfter: delAfter.checked, solid: solid.checked && fmt.solid, testAfter: testAfter.checked,
+            lock: lock.checked && fmt.lock, recovery: recovery.checked && fmt.recovery,
+            password: fmt.password ? password : "", encryptNames: encryptNames && fmt.encryptNames, zipLegacy: zipLegacy,
+            volume: fmt.volumes ? volume.editText : "", excludes: excludes.text,
+            baseDir: d.baseDir || "", items: items, prefix: d.prefix || ""
+        }
+    }
+
+    TabBar {
+        id: tabs
+        Layout.fillWidth: true
+        TabButton { text: "General" }
+        TabButton { text: "Advanced" }
+        TabButton { text: "Files" }
+    }
+
+    StackLayout {
+        currentIndex: tabs.currentIndex
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+
+        // ---- General ----
+        ColumnLayout {
+            spacing: 8
+            Label { text: dlg.d.intoArchive ? "Add to archive" : "Archive name" }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField { id: archiveName; Layout.fillWidth: true; readOnly: dlg.d.intoArchive === true }
+                Button { text: "B&rowse..."; enabled: !dlg.d.intoArchive; onClicked: saveAs.open() }
+            }
+            Label {
+                visible: !!dlg.d.prefix
+                text: "Inside the archive: " + (dlg.d.prefix || "") + "/"
+                opacity: 0.7
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+                ColumnLayout {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.fillWidth: true
+                    GroupBox {
+                        title: "Archive format"
+                        Layout.fillWidth: true
+                        enabled: !dlg.fixedArchive
+                        GridLayout {
+                            columns: 4
+                            Repeater {
+                                model: dlg.formats
+                                delegate: RadioButton {
+                                    required property var modelData
+                                    text: modelData.label
+                                    checked: dlg.formatId === modelData.id
+                                    enabled: modelData.available
+                                    onClicked: dlg.setFormat(modelData.id)
+                                    ToolTip.visible: hovered && !modelData.available
+                                    ToolTip.text: "Install the 'rar' command line tool to create RAR archives"
+                                }
+                            }
+                        }
+                    }
+                    GridLayout {
+                        columns: 2
+                        Layout.fillWidth: true
+                        Label { text: "Compression &method" }
+                        ComboBox { id: method; Layout.fillWidth: true; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"] }
+                        Label { text: "&Dictionary size" }
+                        ComboBox {
+                            id: dict
+                            Layout.fillWidth: true
+                            enabled: dlg.fmt.dict
+                            model: ["Default", "256 KB", "1 MB", "4 MB", "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1024 MB"]
+                        }
+                        Label { text: "Split to &volumes, size" }
+                        ComboBox {
+                            id: volume
+                            Layout.fillWidth: true
+                            editable: true
+                            enabled: dlg.fmt.volumes
+                            model: ["", "1,457,664 - 3.5\"", "98,078k - ZIP-100", "650M - CD", "700M - CD", "4092M - FAT32", "4481M - DVD+R", "8128M - DVD+R DL", "23841M - BD-R"]
+                        }
+                        Label { text: "&Update mode" }
+                        ComboBox {
+                            id: update
+                            Layout.fillWidth: true
+                            model: ["Add and replace files", "Add and update files", "Fresh existing files only", "Synchronize archive contents"]
+                        }
+                    }
+                }
+                GroupBox {
+                    title: "Archiving options"
+                    Layout.alignment: Qt.AlignTop
+                    ColumnLayout {
+                        CheckBox { id: delAfter; text: "D&elete files after archiving" }
+                        CheckBox { id: solid; text: "Create so&lid archive"; enabled: dlg.fmt.solid }
+                        CheckBox { id: recovery; text: "Add re&covery record"; enabled: dlg.fmt.recovery }
+                        CheckBox { id: testAfter; text: "&Test archived files" }
+                        CheckBox { id: lock; text: "Loc&k archive"; enabled: dlg.fmt.lock }
+                    }
+                }
+            }
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Button {
+                    text: "Set &password..."
+                    icon.name: dlg.password.length ? "document-encrypt" : "document-decrypt"
+                    enabled: dlg.fmt.password
+                    onClicked: pwDialog.ask(dlg.password, dlg.encryptNames, dlg.zipLegacy, dlg.fmt.encryptNames, dlg.formatId === "zip")
+                }
+                Label {
+                    text: dlg.password.length && dlg.fmt.password ? "Password set" + (dlg.encryptNames && dlg.fmt.encryptNames ? ", file names encrypted" : "") : ""
+                    opacity: 0.7
+                }
+            }
+        }
+
+        // ---- Advanced ----
+        ColumnLayout {
+            spacing: 8
+            GroupBox {
+                title: "System"
+                Layout.fillWidth: true
+                ColumnLayout {
+                    CheckBox { id: background; text: "&Background archiving (lower priority)" }
+                }
+            }
+            GroupBox {
+                title: "Default settings"
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Label { text: "Use the current archive format and compression method for new archives."; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Button {
+                        text: "&Save as default"
+                        onClicked: dlg.backendRef.saveSettings(JSON.stringify({ defaultFormat: dlg.formatId, defaultLevel: method.currentIndex }))
+                    }
+                }
+            }
+            Item { Layout.fillHeight: true }
+        }
+
+        // ---- Files ----
+        ColumnLayout {
+            spacing: 6
+            Label { text: "Files to add (relative to " + (dlg.d.baseDir || "") + ")" }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                TextArea { id: filesArea; font.family: "monospace"; wrapMode: Text.NoWrap }
+            }
+            RowLayout {
+                Button { text: "&Append files..."; onClicked: appendFiles.open() }
+                Button { text: "Append &folder..."; onClicked: appendFolder.open() }
+            }
+            Label { text: "Files to e&xclude (masks separated by ;)" }
+            TextField { id: excludes; Layout.fillWidth: true; placeholderText: "*.tmp; *.bak; .git" }
+        }
+    }
+
+    buttons: [
+        Button {
+            text: "OK"
+            highlighted: true
+            onClicked: {
+                var s = dlg.spec()
+                if (!s.archive || s.items.length === 0) { tabs.currentIndex = s.archive ? 2 : 0; return }
+                dlg.accept()
+                dlg.backendRef.startAdd(JSON.stringify(s))
+                if (background.checked) dlg.backendRef.setBackground(true)
+            }
+        },
+        Button { text: "Cancel"; onClicked: dlg.close() }
+    ]
+
+    function relative(path) {
+        var base = d.baseDir || ""
+        if (base && path.indexOf(base + "/") === 0) return path.substring(base.length + 1)
+        return path
+    }
+    function appendPaths(urls) {
+        var paths = JSON.parse(backendRef.urlPaths(JSON.stringify(urls)))
+        if (!d.baseDir && paths.length) {
+            var p = paths[0]
+            var copy = Object.assign({}, d)
+            copy.baseDir = p.substring(0, p.lastIndexOf("/")) || "/"
+            d = copy
+        }
+        var lines = filesArea.text.length ? filesArea.text.split("\n") : []
+        for (var i = 0; i < paths.length; i++) lines.push(relative(paths[i]))
+        filesArea.text = lines.join("\n")
+    }
+
+    FileDialog {
+        id: appendFiles
+        title: "Select files to add"
+        fileMode: FileDialog.OpenFiles
+        currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
+        onAccepted: {
+            var u = []
+            for (var i = 0; i < selectedFiles.length; i++) u.push(selectedFiles[i].toString())
+            dlg.appendPaths(u)
+        }
+    }
+    FolderDialog {
+        id: appendFolder
+        title: "Select a folder to add"
+        currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
+        onAccepted: dlg.appendPaths([selectedFolder.toString()])
+    }
+    FileDialog {
+        id: saveAs
+        title: "Archive name"
+        fileMode: FileDialog.SaveFile
+        currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
+        options: FileDialog.DontConfirmOverwrite
+        onAccepted: {
+            var p = JSON.parse(dlg.backendRef.urlPaths(JSON.stringify([selectedFile.toString()])))[0]
+            archiveName.text = p
+            var lower = p.toLowerCase()
+            for (var i = 0; i < dlg.formats.length; i++) if (lower.endsWith(dlg.formats[i].ext) && dlg.formats[i].available) dlg.formatId = dlg.formats[i].id
+        }
+    }
+    PasswordSetDialog {
+        id: pwDialog
+        transientParent: dlg
+        onDone: (pw, names, legacy) => { dlg.password = pw; dlg.encryptNames = names; dlg.zipLegacy = legacy }
+    }
+}

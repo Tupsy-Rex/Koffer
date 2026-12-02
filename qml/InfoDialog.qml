@@ -1,0 +1,89 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+// "Archive information" / selection information
+DialogWindow {
+    id: dlg
+    property var info: ({})
+    title: info.kind === "archive" ? "Archive information" : "Information"
+    width: 480
+
+    function show(i) {
+        info = i
+        open()
+    }
+    function yn(b) { return b ? "Present" : "Absent" }
+
+    RowLayout {
+        spacing: 12
+        Kirigami.Icon { source: dlg.info.kind === "archive" ? "package-x-generic" : "folder"; implicitWidth: 48; implicitHeight: 48 }
+        ColumnLayout {
+            Label { text: dlg.info.name || ""; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
+            Label { text: dlg.info.location || ""; opacity: 0.7; elide: Text.ElideMiddle; Layout.fillWidth: true; Layout.maximumWidth: 380 }
+        }
+    }
+
+    GroupBox {
+        Layout.fillWidth: true
+        title: dlg.info.kind === "archive" ? "Archive" : "Contents"
+        GridLayout {
+            anchors.fill: parent
+            columns: 2
+            columnSpacing: 20
+            Label { text: "Type"; visible: dlg.info.kind === "archive" }
+            Label { text: dlg.info.type || ""; visible: dlg.info.kind === "archive" }
+            Label { text: "Method"; visible: !!dlg.info.method }
+            Label { text: dlg.info.method || ""; visible: !!dlg.info.method }
+            Label { text: "Folders" }
+            Label { text: dlg.info.folders || "0" }
+            Label { text: "Files" }
+            Label { text: dlg.info.files || "0" }
+            Label { text: "Total size" }
+            Label { text: dlg.info.totalSize || "" }
+            Label { text: "Packed size"; visible: dlg.info.kind === "archive" }
+            Label { text: dlg.info.packedSize || ""; visible: dlg.info.kind === "archive" }
+            Label { text: "Ratio"; visible: dlg.info.kind === "archive" }
+            RowLayout {
+                visible: dlg.info.kind === "archive"
+                ProgressBar { from: 0; to: 100; value: Math.min(100, dlg.info.ratio || 0); Layout.preferredWidth: 160 }
+                Label { text: (dlg.info.ratio || 0) + "%" }
+            }
+        }
+    }
+
+    GroupBox {
+        Layout.fillWidth: true
+        title: "Properties"
+        visible: dlg.info.kind === "archive"
+        GridLayout {
+            anchors.fill: parent
+            columns: 2
+            columnSpacing: 20
+            Label { text: "Solid" }
+            Label { text: dlg.info.solid ? "Yes" : "No" }
+            Label { text: "Volumes" }
+            Label { text: dlg.info.multivolume ? (dlg.info.volumes > 0 ? dlg.info.volumes : "Yes") : "No" }
+            Label { text: "Password protected" }
+            Label { text: dlg.info.headersEncrypted ? "Yes, file names encrypted" : (dlg.info.encryptedFiles ? "Yes" : "No") }
+            Label { text: "Recovery record" }
+            Label { text: dlg.yn(dlg.info.recovery) }
+            Label { text: "Lock" }
+            Label { text: dlg.info.locked ? "Yes" : "No" }
+            Label { text: "Can be modified" }
+            Label { text: dlg.info.writable ? "Yes" : "No" }
+        }
+    }
+
+    Label { visible: !!dlg.info.partial; text: "Very large folder: totals are partial."; opacity: 0.7 }
+
+    GroupBox {
+        Layout.fillWidth: true
+        title: "Comment"
+        visible: !!dlg.info.comment
+        Label { width: parent.width; wrapMode: Text.Wrap; text: dlg.info.comment || ""; font.family: "monospace" }
+    }
+
+    buttons: [Button { text: "OK"; highlighted: true; onClicked: dlg.close() }]
+}

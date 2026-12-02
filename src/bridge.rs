@@ -1,0 +1,1764 @@
+//! The QML-facing backend object. Holds navigation state (folder or archive stack), builds the
+//! file list, runs archive jobs on worker threads and relays progress/questions to QML.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    unsafe extern "C++" {
+        include!("host.h");
+        fn qrar_run(headless: bool) -> i32;
+        fn mime_info(file_name: &str, is_dir: bool) -> String;
+        fn move_to_trash(path: &str) -> bool;
+        fn set_clipboard(text: &str, as_urls: bool);
+        fn clipboard_paths() -> String;
+    }
+
+    #[auto_cxx_name]
+    unsafe extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, location)]
+        #[qproperty(QString, title)]
+        #[qproperty(bool, in_archive)]
+        #[qproperty(bool, writable)]
+        #[qproperty(QString, rows)]
+        #[qproperty(QString, total_text)]
+        #[qproperty(QString, comment)]
+        #[qproperty(bool, busy)]
+        #[qproperty(i32, progress)]
+        #[qproperty(QString, job_title)]
+        #[qproperty(QString, job_heading)]
+        #[qproperty(QString, job_file)]
+        #[qproperty(bool, paused)]
+        #[qproperty(bool, has_password)]
+        #[qproperty(i32, sort_column)]
+        #[qproperty(bool, sort_ascending)]
+        #[qproperty(bool, show_hidden)]
+        #[qproperty(bool, flat_view)]
+        type Backend = super::BackendRust;
+
+        #[qsignal]
+        fn job_finished(self: Pin<&mut Backend>, kind: QString, ok: bool, message: QString, data: QString);
+        #[qsignal]
+        fn password_needed(self: Pin<&mut Backend>, archive: QString, wrong: bool);
+        #[qsignal]
+        fn conflict(self: Pin<&mut Backend>, info: QString);
+        #[qsignal]
+        fn select_names(self: Pin<&mut Backend>, names: QString);
+        #[qsignal]
+        fn temp_modified(self: Pin<&mut Backend>, info: QString);
+        #[qsignal]
+        fn error(self: Pin<&mut Backend>, message: QString);
+
+        #[qinvokable]
+        fn startup(self: Pin<&mut Backend>) -> QString;
+        #[qinvokable]
+        fn navigate(self: Pin<&mut Backend>, path: &QString);
+        #[qinvokable]
+        fn activate(self: Pin<&mut Backend>, name: &QString) -> QString;
+        #[qinvokable]
+        fn go_up(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn refresh(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn set_sort(self: Pin<&mut Backend>, column: i32);
+        #[qinvokable]
+        fn toggle_hidden(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn toggle_flat(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn selection_text(self: &Backend, names: &QString) -> QString;
+        #[qinvokable]
+        fn path_choices(self: &Backend) -> QString;
+        #[qinvokable]
+        fn formats(self: &Backend) -> QString;
+        #[qinvokable]
+        fn add_defaults(self: &Backend, names: &QString, external: &QString) -> QString;
+        #[qinvokable]
+        fn start_add(self: Pin<&mut Backend>, spec: &QString);
+        #[qinvokable]
+        fn extract_defaults(self: &Backend, names: &QString) -> QString;
+        #[qinvokable]
+        fn start_extract(self: Pin<&mut Backend>, names: &QString, opts: &QString);
+        #[qinvokable]
+        fn start_test(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn start_delete(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn start_rename(self: Pin<&mut Backend>, old_name: &QString, new_name: &QString);
+        #[qinvokable]
+        fn start_view(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn start_open_external(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn start_repair(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn start_benchmark(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn start_info(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn start_find(self: Pin<&mut Backend>, params: &QString);
+        #[qinvokable]
+        fn reveal(self: Pin<&mut Backend>, result: &QString);
+        #[qinvokable]
+        fn prepare_drag(self: Pin<&mut Backend>, names: &QString) -> QString;
+        #[qinvokable]
+        fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
+        #[qinvokable]
+        fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool);
+        #[qinvokable]
+        fn answer_conflict(self: Pin<&mut Backend>, choice: &QString, new_name: &QString);
+        #[qinvokable]
+        fn cancel_job(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn set_job_paused(self: Pin<&mut Backend>, paused: bool);
+        #[qinvokable]
+        fn set_background(self: Pin<&mut Backend>, background: bool);
+        #[qinvokable]
+        fn set_default_password(self: Pin<&mut Backend>, password: &QString);
+        #[qinvokable]
+        fn list_dirs(self: &Backend, path: &QString) -> QString;
+        #[qinvokable]
+        fn make_dir(self: Pin<&mut Backend>, parent: &QString, name: &QString) -> QString;
+        #[qinvokable]
+        fn settings(self: &Backend) -> QString;
+        #[qinvokable]
+        fn save_settings(self: Pin<&mut Backend>, json: &QString);
+        #[qinvokable]
+        fn update_temp(self: Pin<&mut Backend>, info: &QString);
+        #[qinvokable]
+        fn match_mask(self: &Backend, mask: &QString) -> QString;
+        #[qinvokable]
+        fn trash_paths(self: Pin<&mut Backend>, paths: &QString);
+        #[qinvokable]
+        fn url_paths(self: &Backend, urls: &QString) -> QString;
+        #[qinvokable]
+        fn full_paths(self: &Backend, names: &QString) -> QString;
+        #[qinvokable]
+        fn copy_files(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn copy_names(self: &Backend, names: &QString);
+        #[qinvokable]
+        fn paste_paths(self: &Backend) -> QString;
+        #[qinvokable]
+        fn is_archive_name(self: &Backend, name: &QString) -> bool;
+    }
+
+    impl cxx_qt::Threading for Backend {}
+}
+
+use crate::core::entry::{self, Index};
+use crate::core::job::{Choice, Conflict, Ctx, OpError};
+use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
+use crate::core::util;
+use core::pin::Pin;
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn q(s: impl AsRef<str>) -> QString {
+    QString::from(s.as_ref())
+}
+
+/// Command line request saved by main() for QML to pick up.
+pub static STARTUP: OnceLock<Value> = OnceLock::new();
+
+enum Answer {
+    Password(Option<String>),
+    Conflict(Choice, Option<String>),
+}
+
+#[derive(Clone, Serialize)]
+struct Row {
+    n: String,
+    d: bool,
+    up: bool,
+    s: String,
+    p: String,
+    t: String,
+    m: String,
+    c: String,
+    i: String,
+    e: bool,
+    #[serde(skip)]
+    size: u64,
+    #[serde(skip)]
+    packed: u64,
+    #[serde(skip)]
+    mtime: i64,
+    #[serde(skip)]
+    path: String,
+}
+
+struct Level {
+    arc: Opened,
+    dir: String,
+    display: String,
+}
+
+struct TempWatch {
+    file: PathBuf,
+    archive: PathBuf,
+    prefix: String,
+    password: Option<String>,
+}
+
+#[derive(Default)]
+pub struct State {
+    fs_dir: PathBuf,
+    stack: Vec<Level>,
+    view: Vec<Row>,
+    answer_tx: Option<Sender<Answer>>,
+    cancel: Option<Arc<AtomicBool>>,
+    pause: Option<Arc<AtomicBool>>,
+    background: Option<Arc<AtomicBool>>,
+    temps: Vec<TempWatch>,
+    settings: Value,
+}
+
+pub struct BackendRust {
+    location: QString,
+    title: QString,
+    in_archive: bool,
+    writable: bool,
+    rows: QString,
+    total_text: QString,
+    comment: QString,
+    busy: bool,
+    progress: i32,
+    job_title: QString,
+    job_heading: QString,
+    job_file: QString,
+    paused: bool,
+    has_password: bool,
+    sort_column: i32,
+    sort_ascending: bool,
+    show_hidden: bool,
+    flat_view: bool,
+    st: State,
+}
+
+impl Default for BackendRust {
+    fn default() -> Self {
+        let settings = load_settings();
+        let show_hidden = settings["showHidden"].as_bool().unwrap_or(false);
+        let flat_view = settings["flatView"].as_bool().unwrap_or(false);
+        BackendRust {
+            location: QString::default(),
+            title: q("QRAR"),
+            in_archive: false,
+            writable: false,
+            rows: q("[]"),
+            total_text: QString::default(),
+            comment: QString::default(),
+            busy: false,
+            progress: 0,
+            job_title: QString::default(),
+            job_heading: QString::default(),
+            job_file: QString::default(),
+            paused: false,
+            has_password: false,
+            sort_column: 0,
+            sort_ascending: true,
+            show_hidden,
+            flat_view,
+            st: State { settings, ..Default::default() },
+        }
+    }
+}
+
+// ---------- settings ----------
+
+fn settings_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
+    base.join("qrar").join("settings.json")
+}
+
+fn load_settings() -> Value {
+    let mut v: Value = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
+    let defaults = json!({
+        "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
+        "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": ""
+    });
+    if !v.is_object() {
+        v = json!({});
+    }
+    for (k, d) in defaults.as_object().unwrap() {
+        if v.get(k).is_none() {
+            v[k] = d.clone();
+        }
+    }
+    v
+}
+
+fn store_settings(v: &Value) {
+    let p = settings_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+// ---------- helpers ----------
+
+fn names_of(json_list: &QString) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(&json_list.to_string()).unwrap_or_default().into_iter().filter(|n| n != "..").collect()
+}
+
+fn expand(path: &str) -> PathBuf {
+    let p = path.trim();
+    let p = p.strip_prefix("file://").map(percent_decode).unwrap_or_else(|| p.to_string());
+    if p == "~" || p.starts_with("~/") {
+        let home = std::env::var("HOME").unwrap_or_default();
+        return PathBuf::from(format!("{home}{}", &p[1..]));
+    }
+    PathBuf::from(p)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn file_url(p: &Path) -> String {
+    let mut s = String::from("file://");
+    for b in p.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    s
+}
+
+fn type_and_icon(name: &str, is_dir: bool) -> (String, String) {
+    let info = qobject::mime_info(name, is_dir);
+    let mut parts = info.splitn(2, '\n');
+    let icon = parts.next().unwrap_or("unknown").to_string();
+    let kind = parts.next().unwrap_or("").to_string();
+    (kind, icon)
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", util::group(n as u64), if n == 1 { one } else { many })
+}
+
+fn summary(prefix: &str, dirs: usize, files: usize, bytes: u64) -> String {
+    match (dirs, files) {
+        (0, 0) => String::new(),
+        (d, 0) => format!("{prefix} {}", plural(d, "folder", "folders")),
+        (0, f) => format!("{prefix} {} in {}", plural(bytes as usize, "byte", "bytes"), plural(f, "file", "files")),
+        (d, f) => format!("{prefix} {} and {} in {}", plural(d, "folder", "folders"), plural(bytes as usize, "byte", "bytes"), plural(f, "file", "files")),
+    }
+}
+
+fn mounted_volumes() -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(m) = std::fs::read_to_string("/proc/mounts") {
+        for line in m.lines() {
+            let mut it = line.split_whitespace();
+            let (_dev, mp) = (it.next(), it.next().unwrap_or(""));
+            let mp = mp.replace("\\040", " ");
+            if mp.starts_with("/run/media/") || mp.starts_with("/media/") || mp.starts_with("/mnt/") {
+                v.push(mp);
+            }
+        }
+    }
+    v
+}
+
+fn dir_stats(p: &Path, dirs: &mut usize, files: &mut usize, bytes: &mut u64, budget: &mut usize) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            if let Ok(md) = std::fs::symlink_metadata(e.path()) {
+                if md.is_dir() {
+                    *dirs += 1;
+                    dir_stats(&e.path(), dirs, files, bytes, budget);
+                } else {
+                    *files += 1;
+                    *bytes += md.len();
+                }
+            }
+        }
+    }
+}
+
+/// Outcome of a background job, applied on the GUI thread.
+#[derive(Default)]
+struct Outcome {
+    ok: bool,
+    message: String,
+    data: String,
+    /// Replace the current archive listing (after modification).
+    reload: Option<Opened>,
+    /// Open this archive: (archive, display path, start dir, nested, select)
+    open: Option<(Opened, String, String, bool, Vec<String>)>,
+    refresh: bool,
+    password: Option<String>,
+    temp: Option<TempWatch>,
+}
+
+fn fail(e: OpError) -> Outcome {
+    Outcome { ok: false, message: match e { OpError::Cancelled => "cancelled".into(), e => e.to_string() }, ..Default::default() }
+}
+
+impl qobject::Backend {
+    fn st(self: Pin<&mut Self>) -> &mut State {
+        &mut self.rust_mut().get_mut().st
+    }
+
+    fn top(&self) -> Option<&Level> {
+        self.rust().st.stack.last()
+    }
+
+    // ---------- view building ----------
+
+    fn rebuild(mut self: Pin<&mut Self>) {
+        let show_hidden = *self.show_hidden();
+        let flat = *self.flat_view();
+        let mut rows = Vec::new();
+        let (location, title, total, comment, writable, has_pw);
+        if let Some(lv) = self.top() {
+            let idx: &Index = &lv.arc.index;
+            rows.push(Row { n: "..".into(), d: true, up: true, s: String::new(), p: String::new(), t: String::new(), m: String::new(), c: String::new(), i: "go-up".into(), e: false, size: 0, packed: 0, mtime: 0, path: String::new() });
+            let items: Vec<&entry::Entry> = if flat {
+                idx.entries.iter().filter(|e| !e.is_dir && entry::is_under(&e.path, &lv.dir)).collect()
+            } else {
+                idx.children(&lv.dir).iter().map(|&i| &idx.entries[i]).collect()
+            };
+            let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
+            for e in items {
+                let name = if flat {
+                    if lv.dir.is_empty() { e.path.clone() } else { e.path[lv.dir.len() + 1..].to_string() }
+                } else {
+                    entry::base(&e.path).to_string()
+                };
+                let (size, packed) = if e.is_dir { idx.dir_totals(&e.path) } else { (e.size, e.packed.unwrap_or(0)) };
+                let (t, i) = type_and_icon(entry::base(&e.path), e.is_dir);
+                if e.is_dir { nd += 1 } else { nf += 1; nb += e.size }
+                rows.push(Row {
+                    n: name,
+                    d: e.is_dir,
+                    up: false,
+                    s: util::group(size),
+                    p: if e.packed.is_some() || e.is_dir { util::group(packed) } else { String::new() },
+                    t,
+                    m: util::fmt_time(e.mtime),
+                    c: if e.is_dir { String::new() } else { e.crc.clone() },
+                    i,
+                    e: e.encrypted,
+                    size,
+                    packed,
+                    mtime: e.mtime.unwrap_or(0),
+                    path: e.path.clone(),
+                });
+            }
+            location = if lv.dir.is_empty() { lv.display.clone() } else { format!("{}/{}", lv.display, lv.dir) };
+            title = format!("{} - QRAR", lv.arc.name());
+            total = summary("Total", nd, nf, nb);
+            comment = lv.arc.props.comment.clone();
+            writable = ops::writer_for(&lv.arc.path) != ops::Tool::None;
+            has_pw = lv.arc.password.is_some();
+        } else {
+            let dir = self.rust().st.fs_dir.clone();
+            if dir.parent().is_some() {
+                rows.push(Row { n: "..".into(), d: true, up: true, s: String::new(), p: String::new(), t: String::new(), m: String::new(), c: String::new(), i: "go-up".into(), e: false, size: 0, packed: 0, mtime: 0, path: String::new() });
+            }
+            let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for de in rd.flatten() {
+                    let name = de.file_name().to_string_lossy().to_string();
+                    if !show_hidden && name.starts_with('.') {
+                        continue;
+                    }
+                    let path = de.path();
+                    let md = match std::fs::metadata(&path).or_else(|_| std::fs::symlink_metadata(&path)) {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    let is_dir = md.is_dir();
+                    let (t, i) = type_and_icon(&name, is_dir);
+                    if is_dir { nd += 1 } else { nf += 1; nb += md.len() }
+                    rows.push(Row {
+                        n: name,
+                        d: is_dir,
+                        up: false,
+                        s: if is_dir { String::new() } else { util::group(md.len()) },
+                        p: String::new(),
+                        t,
+                        m: util::fmt_time(util::mtime_of(&md)),
+                        c: String::new(),
+                        i,
+                        e: false,
+                        size: if is_dir { 0 } else { md.len() },
+                        packed: 0,
+                        mtime: util::mtime_of(&md).unwrap_or(0),
+                        path: path.to_string_lossy().to_string(),
+                    });
+                }
+            }
+            location = dir.to_string_lossy().to_string();
+            let dname = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
+            title = format!("{dname} - QRAR");
+            total = summary("Total", nd, nf, nb);
+            comment = String::new();
+            writable = false;
+            has_pw = ops::default_password().is_some();
+        }
+        // sort: ".." first, folders before files, then by column
+        let col = *self.sort_column();
+        let asc = *self.sort_ascending();
+        rows.sort_by(|a, b| {
+            use std::cmp::Ordering as O;
+            if a.up != b.up {
+                return if a.up { O::Less } else { O::Greater };
+            }
+            if a.d != b.d {
+                return if a.d { O::Less } else { O::Greater };
+            }
+            let by_name = || {
+                let (x, y) = (a.n.to_lowercase(), b.n.to_lowercase());
+                natural_cmp(&x, &y)
+            };
+            let o = match col {
+                1 => a.size.cmp(&b.size).then_with(by_name),
+                2 => a.packed.cmp(&b.packed).then_with(by_name),
+                3 => a.t.to_lowercase().cmp(&b.t.to_lowercase()).then_with(by_name),
+                4 => a.mtime.cmp(&b.mtime).then_with(by_name),
+                5 => a.c.cmp(&b.c).then_with(by_name),
+                _ => by_name(),
+            };
+            if asc { o } else { o.reverse() }
+        });
+        let in_archive = self.top().is_some();
+        let json = serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into());
+        self.as_mut().st().view = rows;
+        self.as_mut().set_in_archive(in_archive);
+        self.as_mut().set_writable(writable);
+        self.as_mut().set_location(q(&location));
+        self.as_mut().set_title(q(&title));
+        self.as_mut().set_total_text(q(&total));
+        self.as_mut().set_comment(q(&comment));
+        self.as_mut().set_has_password(has_pw);
+        self.as_mut().set_rows(q(&json));
+    }
+
+    fn select(mut self: Pin<&mut Self>, names: &[String]) {
+        let j = serde_json::to_string(names).unwrap_or_default();
+        self.as_mut().select_names(q(j));
+    }
+
+    fn set_fs_dir(mut self: Pin<&mut Self>, dir: PathBuf, select: Vec<String>) {
+        {
+            let st = self.as_mut().st();
+            st.stack.clear();
+            st.fs_dir = dir.clone();
+            st.settings["lastDir"] = json!(dir.to_string_lossy());
+        }
+        self.as_mut().rebuild();
+        self.select(&select);
+    }
+
+    fn row(&self, name: &str) -> Option<&Row> {
+        self.rust().st.view.iter().find(|r| r.n == name && !r.up)
+    }
+
+    fn resolve_fs(&self, name: &str) -> PathBuf {
+        if name.starts_with('/') {
+            PathBuf::from(name)
+        } else {
+            self.rust().st.fs_dir.join(name)
+        }
+    }
+
+    fn arc_path_of(&self, name: &str) -> String {
+        match self.row(name) {
+            Some(r) => r.path.clone(),
+            None => self.top().map(|lv| entry::join(&lv.dir, name)).unwrap_or_default(),
+        }
+    }
+
+    // ---------- job machinery ----------
+
+    fn spawn_job<F>(mut self: Pin<&mut Self>, kind: &str, title: String, heading: String, work: F)
+    where
+        F: FnOnce(&Ctx) -> Outcome + Send + 'static,
+    {
+        if *self.busy() {
+            self.as_mut().error(q("Another operation is still running."));
+            return;
+        }
+        let (tx, rx) = channel::<Answer>();
+        let rx = Arc::new(Mutex::new(rx));
+        let thread = self.qt_thread();
+        let (t1, t2, t3) = (self.qt_thread(), self.qt_thread(), self.qt_thread());
+        let rx2 = rx.clone();
+        let ctx = Ctx::new(
+            Box::new(move |pct, file| {
+                let file = file.to_string();
+                let _ = t1.queue(move |mut b: Pin<&mut qobject::Backend>| {
+                    b.as_mut().set_progress(pct as i32);
+                    if !file.is_empty() {
+                        b.as_mut().set_job_file(q(&file));
+                    }
+                });
+            }),
+            Box::new(move |archive, wrong| {
+                let archive = archive.to_string();
+                let _ = t2.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().password_needed(q(&archive), wrong));
+                match recv(&rx) {
+                    Some(Answer::Password(p)) => p,
+                    _ => None,
+                }
+            }),
+            Box::new(move |c: &Conflict| {
+                let info = serde_json::to_string(c).unwrap_or_default();
+                let _ = t3.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().conflict(q(&info)));
+                match recv(&rx2) {
+                    Some(Answer::Conflict(ch, name)) => (ch, name),
+                    _ => (Choice::Cancel, None),
+                }
+            }),
+        );
+        {
+            let st = self.as_mut().st();
+            st.answer_tx = Some(tx);
+            st.cancel = Some(ctx.cancel.clone());
+            st.pause = Some(ctx.paused.clone());
+            st.background = Some(ctx.background.clone());
+        }
+        self.as_mut().set_job_title(q(&title));
+        self.as_mut().set_job_heading(q(&heading));
+        self.as_mut().set_job_file(QString::default());
+        self.as_mut().set_progress(0);
+        self.as_mut().set_paused(false);
+        self.as_mut().set_busy(true);
+        let kind = kind.to_string();
+        std::thread::spawn(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&ctx)))
+                .unwrap_or_else(|_| Outcome { message: "Internal error".into(), ..Default::default() });
+            let msgs = ctx.messages();
+            let _ = thread.queue(move |b: Pin<&mut qobject::Backend>| b.finish_job(&kind, out, msgs));
+        });
+    }
+
+    fn finish_job(mut self: Pin<&mut Self>, kind: &str, out: Outcome, msgs: Vec<String>) {
+        {
+            let st = self.as_mut().st();
+            st.answer_tx = None;
+            st.cancel = None;
+            st.pause = None;
+            st.background = None;
+        }
+        self.as_mut().set_busy(false);
+        self.as_mut().set_paused(false);
+        if let Some(pw) = out.password.clone() {
+            if let Some(lv) = self.as_mut().st().stack.last_mut() {
+                lv.arc.password = Some(pw);
+            }
+        }
+        if let Some((arc, display, dir, nested, select)) = out.open {
+            {
+                let st = self.as_mut().st();
+                if !nested {
+                    st.stack.clear();
+                    if let Some(p) = arc.path.parent() {
+                        st.fs_dir = p.to_path_buf();
+                    }
+                }
+                st.stack.push(Level { arc, dir, display });
+            }
+            self.as_mut().rebuild();
+            self.as_mut().select(&select);
+        }
+        if let Some(arc) = out.reload {
+            let same = self.top().map(|lv| lv.arc.path == arc.path).unwrap_or(false);
+            if same {
+                let st = self.as_mut().st();
+                let lv = st.stack.last_mut().unwrap();
+                let pw = lv.arc.password.clone();
+                lv.arc = arc;
+                if lv.arc.password.is_none() {
+                    lv.arc.password = pw;
+                }
+                if !lv.dir.is_empty() && !lv.arc.index.is_dir(&lv.dir) {
+                    lv.dir.clear();
+                }
+            }
+            self.as_mut().rebuild();
+        }
+        if out.refresh {
+            self.as_mut().rebuild();
+        }
+        if let Some(tw) = out.temp {
+            self.as_mut().watch_temp(tw);
+        }
+        let data = if out.data.is_empty() { serde_json::to_string(&msgs).unwrap_or_default() } else { out.data };
+        let message = if !out.ok && out.message.is_empty() { "Operation failed".to_string() } else { out.message };
+        let message = if !msgs.is_empty() && out.ok && message.is_empty() { String::new() } else { message };
+        self.as_mut().job_finished(q(kind), out.ok, q(&message), q(&data));
+    }
+
+    fn watch_temp(mut self: Pin<&mut Self>, tw: TempWatch) {
+        let id = {
+            let st = self.as_mut().st();
+            st.temps.push(tw);
+            st.temps.len() - 1
+        };
+        let file = self.rust().st.temps[id].file.clone();
+        let archive = util::file_name_of(&self.rust().st.temps[id].archive);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let stamp = |p: &Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+            let mut last = stamp(&file);
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                if !file.parent().map(|p| p.exists()).unwrap_or(false) {
+                    break;
+                }
+                let now = stamp(&file);
+                if now.is_some() && now != last {
+                    last = now;
+                    let info = json!({"id": id, "name": util::file_name_of(&file), "archive": archive}).to_string();
+                    if thread.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().temp_modified(q(&info))).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn reload_outcome(ctx: &Ctx, path: &Path, pw: Option<String>, message: String) -> Outcome {
+        match ops::open(ctx, path) {
+            Ok(mut a) => {
+                if a.password.is_none() {
+                    a.password = pw;
+                }
+                Outcome { ok: true, message, reload: Some(a), ..Default::default() }
+            }
+            Err(e) => fail(e),
+        }
+    }
+
+    /// Opens `path` as an archive in the background. `nested` pushes it on the stack.
+    fn open_archive(self: Pin<&mut Self>, path: PathBuf, display: String, dir: String, nested: bool, select: Vec<String>) {
+        let name = util::file_name_of(&path);
+        self.spawn_job("open", "Opening archive".into(), format!("Reading {name}"), move |ctx| match ops::open(ctx, &path) {
+            Ok(a) => {
+                let dir = if a.index.is_dir(&dir) { dir } else { String::new() };
+                Outcome { ok: true, open: Some((a, display, dir, nested, select)), ..Default::default() }
+            }
+            Err(e) => fail(e),
+        });
+    }
+}
+
+fn recv(rx: &Arc<Mutex<Receiver<Answer>>>) -> Option<Answer> {
+    rx.lock().ok()?.recv().ok()
+}
+
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (ai.peek().copied(), bi.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let na: String = std::iter::from_fn(|| ai.next_if(|c| c.is_ascii_digit())).collect();
+                let nb: String = std::iter::from_fn(|| bi.next_if(|c| c.is_ascii_digit())).collect();
+                let o = na.trim_start_matches('0').len().cmp(&nb.trim_start_matches('0').len()).then(na.trim_start_matches('0').cmp(nb.trim_start_matches('0')));
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                ai.next();
+                bi.next();
+            }
+        }
+    }
+}
+
+impl qobject::Backend {
+    pub fn startup(mut self: Pin<&mut Self>) -> QString {
+        let req = STARTUP.get().cloned().unwrap_or(json!({"mode": "browse"}));
+        let last = self.rust().st.settings["lastDir"].as_str().unwrap_or("").to_string();
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
+        let start = match req["path"].as_str() {
+            Some(p) => expand(p),
+            None if !last.is_empty() && Path::new(&last).is_dir() => PathBuf::from(last),
+            None => home,
+        };
+        if start.is_file() {
+            let parent = start.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            self.as_mut().set_fs_dir(parent, vec![]);
+            if req["mode"] == "browse" {
+                let display = start.to_string_lossy().to_string();
+                self.as_mut().open_archive(start, display, String::new(), false, vec![]);
+            }
+        } else {
+            self.as_mut().set_fs_dir(if start.is_dir() { start } else { PathBuf::from("/") }, vec![]);
+        }
+        q(req.to_string())
+    }
+
+    pub fn navigate(mut self: Pin<&mut Self>, path: &QString) {
+        let raw = path.to_string();
+        let target = expand(&raw);
+        // inside the currently open archive?
+        if let Some(lv) = self.top() {
+            let disp = lv.display.clone();
+            if raw == disp || raw.starts_with(&format!("{disp}/")) {
+                let inner = entry::normalize(&raw[disp.len()..]);
+                if lv.arc.index.is_dir(&inner) {
+                    self.as_mut().st().stack.last_mut().unwrap().dir = inner;
+                    self.as_mut().rebuild();
+                    return;
+                }
+            }
+        }
+        if target.is_dir() {
+            self.set_fs_dir(target, vec![]);
+            return;
+        }
+        // find an archive file along the path: /x/a.zip/inner/dir
+        let mut probe = target.clone();
+        loop {
+            if probe.is_file() {
+                let inner = target.strip_prefix(&probe).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                let display = probe.to_string_lossy().to_string();
+                self.open_archive(probe, display, entry::normalize(&inner), false, vec![]);
+                return;
+            }
+            if !probe.pop() {
+                break;
+            }
+        }
+        self.as_mut().error(q(format!("Cannot find \"{raw}\"")));
+    }
+
+    pub fn activate(mut self: Pin<&mut Self>, name: &QString) -> QString {
+        let name = name.to_string();
+        if name == ".." {
+            self.go_up();
+            return q("{}");
+        }
+        if let Some(lv) = self.top() {
+            let path = self.arc_path_of(&name);
+            if lv.arc.index.is_dir(&path) {
+                self.as_mut().st().stack.last_mut().unwrap().dir = path;
+                self.as_mut().rebuild();
+                self.select(&[]);
+                return q("{}");
+            }
+            if util::looks_like_archive(&name) {
+                // nested archive: extract to temp and open it on top of the stack
+                let mut arc = lv.arc.clone();
+                let display = format!("{}/{}", lv.display, path);
+                return {
+                    let p2 = path.clone();
+                    self.spawn_job("open", "Opening archive".into(), format!("Reading {name}"), move |ctx| {
+                        let tmp = match ops::extract_temp(ctx, &mut arc, &[p2.clone()]) {
+                            Ok(t) => t,
+                            Err(e) => return fail(e),
+                        };
+                        match ops::open(ctx, &tmp.join(&p2)) {
+                            Ok(a) => Outcome { ok: true, open: Some((a, display, String::new(), true, vec![])), password: arc.password, ..Default::default() },
+                            Err(e) => fail(e),
+                        }
+                    });
+                    q("{}")
+                };
+            }
+            self.start_open_external(&q(&name));
+            return q("{}");
+        }
+        let p = self.resolve_fs(&name);
+        if p.is_dir() {
+            self.set_fs_dir(p, vec![]);
+            return q("{}");
+        }
+        if util::looks_like_archive(&name) {
+            let display = p.to_string_lossy().to_string();
+            self.open_archive(p, display, String::new(), false, vec![]);
+            return q("{}");
+        }
+        q(json!({"action": "external", "url": file_url(&p)}).to_string())
+    }
+
+    pub fn go_up(mut self: Pin<&mut Self>) {
+        if let Some(lv) = self.top() {
+            if !lv.dir.is_empty() {
+                let old = entry::base(&lv.dir).to_string();
+                let parent = entry::parent(&lv.dir).to_string();
+                self.as_mut().st().stack.last_mut().unwrap().dir = parent;
+                self.as_mut().rebuild();
+                self.select(&[old]);
+                return;
+            }
+            let lv = self.as_mut().st().stack.pop().unwrap();
+            if let Some(parent) = self.top() {
+                let _ = parent;
+                let sel = entry::base(&lv.display).to_string();
+                self.as_mut().rebuild();
+                self.select(&[sel]);
+            } else {
+                let dir = lv.arc.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("/"));
+                self.set_fs_dir(dir, vec![lv.arc.name()]);
+            }
+            return;
+        }
+        let dir = self.rust().st.fs_dir.clone();
+        if let Some(parent) = dir.parent() {
+            let old = util::file_name_of(&dir);
+            self.set_fs_dir(parent.to_path_buf(), vec![old]);
+        }
+    }
+
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        if let Some(lv) = self.top() {
+            if lv.arc.path.starts_with(util::temp_root()) {
+                self.rebuild();
+                return;
+            }
+            let (path, pw) = (lv.arc.path.clone(), lv.arc.password.clone());
+            self.spawn_job("reload", "Reading archive".into(), format!("Reading {}", util::file_name_of(&path)), move |ctx| Self::reload_outcome(ctx, &path, pw, String::new()));
+        } else {
+            self.as_mut().rebuild();
+        }
+    }
+
+    pub fn set_sort(mut self: Pin<&mut Self>, column: i32) {
+        if *self.sort_column() == column {
+            let a = !*self.sort_ascending();
+            self.as_mut().set_sort_ascending(a);
+        } else {
+            self.as_mut().set_sort_column(column);
+            self.as_mut().set_sort_ascending(true);
+        }
+        self.rebuild();
+    }
+
+    pub fn toggle_hidden(mut self: Pin<&mut Self>) {
+        let v = !*self.show_hidden();
+        self.as_mut().set_show_hidden(v);
+        self.as_mut().st().settings["showHidden"] = json!(v);
+        store_settings(&self.rust().st.settings);
+        self.rebuild();
+    }
+
+    pub fn toggle_flat(mut self: Pin<&mut Self>) {
+        let v = !*self.flat_view();
+        self.as_mut().set_flat_view(v);
+        self.as_mut().st().settings["flatView"] = json!(v);
+        store_settings(&self.rust().st.settings);
+        self.rebuild();
+    }
+
+    pub fn selection_text(&self, names: &QString) -> QString {
+        let names = names_of(names);
+        if names.is_empty() {
+            return q("");
+        }
+        let (mut d, mut f, mut b) = (0usize, 0usize, 0u64);
+        for n in &names {
+            if let Some(r) = self.row(n) {
+                if r.d {
+                    d += 1;
+                    if self.top().is_some() {
+                        b += r.size;
+                    }
+                } else {
+                    f += 1;
+                    b += r.size;
+                }
+            }
+        }
+        let s = match (d, f) {
+            (d, 0) if self.top().is_none() => format!("Selected {}", plural(d, "folder", "folders")),
+            (0, f) => format!("Selected {}, {}", plural(f, "file", "files"), plural(b as usize, "byte", "bytes")),
+            (d, f) => format!("Selected {} and {}, {}", plural(d, "folder", "folders"), plural(f, "file", "files"), plural(b as usize, "byte", "bytes")),
+        };
+        q(s)
+    }
+
+    pub fn path_choices(&self) -> QString {
+        let mut v: Vec<Value> = Vec::new();
+        let cur = self.rust().st.fs_dir.clone();
+        let mut anc: Vec<PathBuf> = cur.ancestors().map(|p| p.to_path_buf()).collect();
+        anc.reverse();
+        for (depth, p) in anc.iter().enumerate() {
+            v.push(json!({"path": p.to_string_lossy(), "label": if p.as_os_str() == "/" { "/".to_string() } else { util::file_name_of(p) }, "depth": depth, "icon": "folder"}));
+        }
+        if let Some(lv) = self.top() {
+            v.push(json!({"path": lv.display, "label": util::file_name_of(Path::new(&lv.display)), "depth": anc.len(), "icon": "package-x-generic"}));
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        v.push(json!({"path": home, "label": "Home", "depth": 0, "icon": "user-home", "separator": true}));
+        v.push(json!({"path": "/", "label": "Root (/)", "depth": 0, "icon": "drive-harddisk"}));
+        for m in mounted_volumes() {
+            v.push(json!({"path": m, "label": util::file_name_of(Path::new(&m)), "depth": 0, "icon": "drive-removable-media"}));
+        }
+        q(Value::Array(v).to_string())
+    }
+
+    pub fn formats(&self) -> QString {
+        q(serde_json::to_string(&ops::formats()).unwrap_or_default())
+    }
+
+    pub fn add_defaults(&self, names: &QString, external: &QString) -> QString {
+        let names = names_of(names);
+        let external = names_of(external);
+        let s = &self.rust().st.settings;
+        let fmt = s["defaultFormat"].as_str().unwrap_or("7z").to_string();
+        let fmt = if fmt == "rar" && util::rar().is_none() { "7z".to_string() } else { fmt };
+        let ext = ops::formats().into_iter().find(|f| f.id == fmt).map(|f| f.ext).unwrap_or(".7z");
+        let level = s["defaultLevel"].as_u64().unwrap_or(3);
+        // adding into the open archive
+        if let Some(lv) = self.top() {
+            if external.is_empty() {
+                return q(json!({"intoArchive": true, "needFiles": true, "archive": lv.arc.path.to_string_lossy(), "prefix": lv.dir, "format": ops::format_id_for(&lv.arc.path).unwrap_or("7z"), "level": level, "password": lv.arc.password.clone().unwrap_or_default()}).to_string());
+            }
+            let base = Path::new(&external[0]).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let items: Vec<String> = external.iter().map(|p| Path::new(p).strip_prefix(&base).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.clone())).collect();
+            return q(json!({"intoArchive": true, "archive": lv.arc.path.to_string_lossy(), "prefix": lv.dir, "baseDir": base.to_string_lossy(), "items": items, "format": ops::format_id_for(&lv.arc.path).unwrap_or("7z"), "level": level, "password": lv.arc.password.clone().unwrap_or_default()}).to_string());
+        }
+        let (base, items): (PathBuf, Vec<String>) = if !external.is_empty() {
+            let base = Path::new(&external[0]).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let items = external.iter().map(|p| Path::new(p).strip_prefix(&base).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.clone())).collect();
+            (base, items)
+        } else {
+            (self.rust().st.fs_dir.clone(), names)
+        };
+        let stem = if items.len() == 1 {
+            let p = base.join(&items[0]);
+            let n = util::file_name_of(&p);
+            if p.is_dir() {
+                n
+            } else {
+                match n.rfind('.') {
+                    Some(i) if i > 0 => n[..i].to_string(),
+                    _ => n,
+                }
+            }
+        } else {
+            let n = util::file_name_of(&base);
+            if n.is_empty() || n == "/" { "Archive".into() } else { n }
+        };
+        q(json!({"intoArchive": false, "archive": base.join(format!("{stem}{ext}")).to_string_lossy(), "baseDir": base.to_string_lossy(), "items": items, "prefix": "", "format": fmt, "level": level, "password": ""}).to_string())
+    }
+
+    pub fn start_add(mut self: Pin<&mut Self>, spec: &QString) {
+        let spec: AddSpec = match serde_json::from_str(&spec.to_string()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.as_mut().error(q(format!("Bad parameters: {e}")));
+                return;
+            }
+        };
+        let archive = PathBuf::from(&spec.archive);
+        let current = self.top().map(|lv| (lv.arc.path.clone(), lv.arc.password.clone()));
+        let name = util::file_name_of(&archive);
+        self.spawn_job("add", format!("Creating archive {name}"), format!("Creating archive {name}"), move |ctx| {
+            if let Err(e) = ops::add(ctx, &spec) {
+                return fail(e);
+            }
+            match current {
+                Some((p, pw)) if p == archive => Self::reload_outcome(ctx, &p, pw, String::new()),
+                _ => Outcome { ok: true, refresh: true, data: json!({"archive": archive.to_string_lossy()}).to_string(), ..Default::default() },
+            }
+        });
+    }
+
+    pub fn extract_defaults(&self, names: &QString) -> QString {
+        let names = names_of(names);
+        let s = &self.rust().st.settings;
+        let sub = s["extractToSubfolder"].as_bool().unwrap_or(true);
+        let common = json!({
+            "history": s["destHistory"], "openAfter": s["openAfterExtract"], "keepBroken": s["keepBroken"],
+            "overwrite": s["overwrite"], "update": s["update"], "deleteArchive": s["deleteArchive"], "subfolders": sub
+        });
+        let (dest, multiple) = if let Some(lv) = self.top() {
+            let real = if lv.arc.path.starts_with(util::temp_root()) { self.rust().st.fs_dir.join(lv.arc.name()) } else { lv.arc.path.clone() };
+            let dir = real.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let d = if sub { dir.join(util::strip_archive_ext(&lv.arc.name())) } else { dir };
+            (d, false)
+        } else {
+            let dir = self.rust().st.fs_dir.clone();
+            if names.len() == 1 && sub {
+                (dir.join(util::strip_archive_ext(&util::file_name_of(Path::new(&names[0])))), false)
+            } else {
+                (dir, names.len() > 1)
+            }
+        };
+        let mut v = common;
+        v["dest"] = json!(dest.to_string_lossy());
+        v["multiple"] = json!(multiple);
+        v["inArchive"] = json!(self.top().is_some());
+        q(v.to_string())
+    }
+
+    pub fn start_extract(mut self: Pin<&mut Self>, names: &QString, opts: &QString) {
+        let names = names_of(names);
+        let raw: Value = serde_json::from_str(&opts.to_string()).unwrap_or(json!({}));
+        let o: ExtractOpts = match serde_json::from_value(raw.clone()) {
+            Ok(o) => o,
+            Err(e) => {
+                self.as_mut().error(q(format!("Bad parameters: {e}")));
+                return;
+            }
+        };
+        // remember destination + choices
+        {
+            let st = self.as_mut().st();
+            let mut hist: Vec<Value> = st.settings["destHistory"].as_array().cloned().unwrap_or_default();
+            hist.retain(|h| h.as_str() != Some(o.dest.as_str()));
+            hist.insert(0, json!(o.dest));
+            hist.truncate(16);
+            st.settings["destHistory"] = Value::Array(hist);
+            if raw["save"].as_bool().unwrap_or(false) {
+                for k in ["overwrite", "update", "keepBroken", "openAfter", "deleteArchive"] {
+                    let key = if k == "openAfter" { "openAfterExtract" } else { k };
+                    st.settings[key] = raw[k].clone();
+                }
+            }
+            store_settings(&st.settings);
+        }
+        let subfolders = raw["subfolders"].as_bool().unwrap_or(false);
+        let delete_archive = raw["deleteArchive"].as_u64().unwrap_or(0) == 2;
+        let dest = o.dest.clone();
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let base = lv.dir.clone();
+            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let name = arc.name();
+            self.spawn_job("extract", format!("Extracting from {name}"), format!("Extracting from {name}"), move |ctx| {
+                let r = ops::extract(ctx, &mut arc, &sel, &base, &o);
+                let data = json!({"dest": dest, "archives": [arc.path.to_string_lossy()]}).to_string();
+                match r {
+                    Ok(()) => Outcome { ok: true, data, password: arc.password, ..Default::default() },
+                    Err(e) => Outcome { password: arc.password, ..fail(e) },
+                }
+            });
+            return;
+        }
+        let archives: Vec<PathBuf> = names.iter().map(|n| self.resolve_fs(n)).filter(|p| p.is_file()).collect();
+        if archives.is_empty() {
+            self.as_mut().error(q("No archives selected."));
+            return;
+        }
+        let title = if archives.len() == 1 { format!("Extracting from {}", util::file_name_of(&archives[0])) } else { format!("Extracting {} archives", archives.len()) };
+        self.spawn_job("extract", title.clone(), title, move |ctx| {
+            let mut failures = Vec::new();
+            for a in &archives {
+                if ctx.cancelled() {
+                    return fail(OpError::Cancelled);
+                }
+                let mut opts = o.clone();
+                if subfolders {
+                    opts.dest = Path::new(&o.dest).join(util::strip_archive_ext(&util::file_name_of(a))).to_string_lossy().to_string();
+                }
+                let r = ops::open(ctx, a).and_then(|mut arc| ops::extract(ctx, &mut arc, &[], "", &opts));
+                match r {
+                    Ok(()) => {
+                        if delete_archive && !ops::trash(a) {
+                            ctx.msg(format!("Cannot delete {}", a.display()));
+                        }
+                    }
+                    Err(OpError::Cancelled) => return fail(OpError::Cancelled),
+                    Err(e) => failures.push(format!("{}: {e}", util::file_name_of(a))),
+                }
+            }
+            let data = json!({"dest": dest, "archives": archives.iter().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>()}).to_string();
+            if failures.is_empty() {
+                Outcome { ok: true, refresh: true, data, ..Default::default() }
+            } else {
+                Outcome { ok: false, refresh: true, message: failures.join("\n"), data, ..Default::default() }
+            }
+        });
+    }
+
+    pub fn start_test(mut self: Pin<&mut Self>, names: &QString) {
+        let names = names_of(names);
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let name = arc.name();
+            self.spawn_job("test", format!("Testing {name}"), format!("Testing {name}"), move |ctx| match ops::test(ctx, &mut arc) {
+                Ok(true) => Outcome { ok: true, message: "No errors found in the tested archive.".into(), password: arc.password, ..Default::default() },
+                Ok(false) => Outcome { ok: false, message: "Errors were found in the tested archive.".into(), password: arc.password, ..Default::default() },
+                Err(e) => fail(e),
+            });
+            return;
+        }
+        let archives: Vec<PathBuf> = names.iter().map(|n| self.resolve_fs(n)).filter(|p| p.is_file()).collect();
+        if archives.is_empty() {
+            self.as_mut().error(q("Select one or more archives to test."));
+            return;
+        }
+        self.spawn_job("test", "Testing archives".into(), "Testing archives".into(), move |ctx| {
+            let mut bad = 0;
+            for a in &archives {
+                match ops::open(ctx, a).and_then(|mut arc| ops::test(ctx, &mut arc)) {
+                    Ok(true) => {}
+                    Ok(false) => bad += 1,
+                    Err(OpError::Cancelled) => return fail(OpError::Cancelled),
+                    Err(e) => {
+                        bad += 1;
+                        ctx.msg(format!("{}: {e}", util::file_name_of(a)));
+                    }
+                }
+            }
+            if bad == 0 {
+                Outcome { ok: true, message: format!("No errors found in {}.", plural(archives.len(), "tested archive", "tested archives")), ..Default::default() }
+            } else {
+                Outcome { ok: false, message: format!("Errors were found in {}.", plural(bad, "archive", "archives")), ..Default::default() }
+            }
+        });
+    }
+
+    pub fn start_delete(mut self: Pin<&mut Self>, names: &QString) {
+        let names = names_of(names);
+        if names.is_empty() {
+            return;
+        }
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let paths: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let name = arc.name();
+            self.spawn_job("delete", format!("Deleting from {name}"), format!("Deleting from {name}"), move |ctx| {
+                if let Err(e) = ops::delete(ctx, &mut arc, &paths) {
+                    return fail(e);
+                }
+                Self::reload_outcome(ctx, &arc.path.clone(), arc.password.clone(), String::new())
+            });
+            return;
+        }
+        let mut errors = Vec::new();
+        for n in &names {
+            let p = self.resolve_fs(n);
+            if !ops::trash(&p) {
+                errors.push(format!("Cannot move {} to the trash", p.display()));
+            }
+        }
+        self.as_mut().rebuild();
+        if !errors.is_empty() {
+            self.as_mut().error(q(errors.join("\n")));
+        }
+    }
+
+    pub fn start_rename(mut self: Pin<&mut Self>, old_name: &QString, new_name: &QString) {
+        let (old, new) = (old_name.to_string(), new_name.to_string());
+        if new.is_empty() || new.contains('/') || old == new {
+            return;
+        }
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let from = self.arc_path_of(&old);
+            let to = entry::join(entry::parent(&from), &new);
+            self.spawn_job("rename", "Renaming".into(), format!("Renaming {old}"), move |ctx| {
+                if let Err(e) = ops::rename(ctx, &mut arc, &from, &to) {
+                    return fail(e);
+                }
+                Self::reload_outcome(ctx, &arc.path.clone(), arc.password.clone(), String::new())
+            });
+            return;
+        }
+        let from = self.resolve_fs(&old);
+        let to = from.with_file_name(&new);
+        if to.exists() {
+            self.as_mut().error(q(format!("\"{new}\" already exists.")));
+            return;
+        }
+        if let Err(e) = std::fs::rename(&from, &to) {
+            self.as_mut().error(q(format!("Cannot rename: {e}")));
+        }
+        self.as_mut().rebuild();
+        self.select(&[new]);
+    }
+
+    pub fn start_view(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let path = self.arc_path_of(&name);
+            if arc.index.is_dir(&path) {
+                return;
+            }
+            self.spawn_job("view", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, &[path.clone()]) {
+                Ok(dir) => Outcome { ok: true, data: json!({"path": dir.join(&path).to_string_lossy(), "name": entry::base(&path)}).to_string(), password: arc.password, ..Default::default() },
+                Err(e) => fail(e),
+            });
+            return;
+        }
+        let p = self.resolve_fs(&name);
+        if p.is_file() {
+            let data = json!({"path": p.to_string_lossy(), "name": name}).to_string();
+            self.as_mut().job_finished(q("view"), true, QString::default(), q(&data));
+        }
+    }
+
+    pub fn start_open_external(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        let Some(lv) = self.top() else {
+            let p = self.resolve_fs(&name);
+            let data = json!({"url": file_url(&p)}).to_string();
+            self.as_mut().job_finished(q("external"), true, QString::default(), q(&data));
+            return;
+        };
+        let mut arc = lv.arc.clone();
+        let path = self.arc_path_of(&name);
+        let prefix = entry::parent(&path).to_string();
+        let modifiable = ops::writer_for(&arc.path) != ops::Tool::None && !arc.path.starts_with(util::temp_root());
+        self.spawn_job("external", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, &[path.clone()]) {
+            Ok(dir) => {
+                let file = dir.join(&path);
+                let temp = modifiable.then(|| TempWatch { file: file.clone(), archive: arc.path.clone(), prefix, password: arc.password.clone() });
+                Outcome { ok: true, data: json!({"url": file_url(&file)}).to_string(), password: arc.password, temp, ..Default::default() }
+            }
+            Err(e) => fail(e),
+        });
+    }
+
+    pub fn update_temp(mut self: Pin<&mut Self>, info: &QString) {
+        let v: Value = serde_json::from_str(&info.to_string()).unwrap_or(json!({}));
+        let Some(id) = v["id"].as_u64() else { return };
+        let Some(tw) = self.rust().st.temps.get(id as usize) else { return };
+        let spec = AddSpec {
+            archive: tw.archive.to_string_lossy().to_string(),
+            format: ops::format_id_for(&tw.archive).unwrap_or("7z").to_string(),
+            level: 3,
+            base_dir: tw.file.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            items: vec![util::file_name_of(&tw.file)],
+            prefix: tw.prefix.clone(),
+            password: tw.password.clone().unwrap_or_default(),
+            encrypt_names: false,
+            ..Default::default()
+        };
+        // a temp file sits in <tmp>/<prefix>/<name>; stage from its own folder
+        let spec_json = serde_json::to_string(&json!({
+            "archive": spec.archive, "format": spec.format, "level": spec.level, "baseDir": spec.base_dir,
+            "items": spec.items, "prefix": spec.prefix, "password": spec.password
+        }))
+        .unwrap_or_default();
+        self.as_mut().start_add(&q(spec_json));
+    }
+
+    pub fn start_repair(mut self: Pin<&mut Self>, names: &QString) {
+        let names = names_of(names);
+        let path = match self.top() {
+            Some(lv) => lv.arc.path.clone(),
+            None => match names.first() {
+                Some(n) => self.resolve_fs(n),
+                None => {
+                    self.as_mut().error(q("Select an archive to repair."));
+                    return;
+                }
+            },
+        };
+        self.spawn_job("repair", "Repairing archive".into(), format!("Repairing {}", util::file_name_of(&path)), move |ctx| match ops::repair(ctx, &path) {
+            Ok(text) => Outcome { ok: true, refresh: true, message: "Repair finished.".into(), data: json!([text]).to_string(), ..Default::default() },
+            Err(e) => fail(e),
+        });
+    }
+
+    pub fn start_benchmark(self: Pin<&mut Self>) {
+        self.spawn_job("benchmark", "Benchmark".into(), "Running the 7-Zip benchmark".into(), move |ctx| match ops::benchmark(ctx) {
+            Ok(text) => Outcome { ok: true, data: json!({"text": text}).to_string(), ..Default::default() },
+            Err(e) => fail(e),
+        });
+    }
+
+    pub fn start_info(mut self: Pin<&mut Self>, names: &QString) {
+        let names = names_of(names);
+        let arc_info = |a: &Opened, real: String| {
+            let (dirs, files) = a.index.counts();
+            let total = a.index.total_size();
+            let packed = a.props.physical_size.unwrap_or_else(|| a.index.dir_totals("").1);
+            let ratio = if total > 0 { (packed as f64 * 100.0 / total as f64).round() as i64 } else { 0 };
+            json!({
+                "kind": "archive", "name": a.name(), "location": real, "type": a.props.kind, "method": a.props.method,
+                "folders": util::group(dirs as u64), "files": util::group(files as u64),
+                "totalSize": format!("{} bytes", util::group(total)), "packedSize": format!("{} bytes", util::group(packed)),
+                "ratio": ratio, "solid": a.props.solid, "multivolume": a.props.multivolume, "volumes": a.props.volumes,
+                "headersEncrypted": a.props.headers_encrypted, "encryptedFiles": a.index.any_encrypted(),
+                "locked": a.props.locked, "recovery": a.props.recovery, "comment": a.props.comment,
+                "writable": ops::writer_for(&a.path) != ops::Tool::None
+            })
+        };
+        if let Some(lv) = self.top() {
+            let v = arc_info(&lv.arc, lv.display.clone());
+            self.as_mut().job_finished(q("info"), true, QString::default(), q(v.to_string()));
+            return;
+        }
+        let paths: Vec<PathBuf> = if names.is_empty() { vec![self.rust().st.fs_dir.clone()] } else { names.iter().map(|n| self.resolve_fs(n)).collect() };
+        if paths.len() == 1 && paths[0].is_file() && util::looks_like_archive(&util::file_name_of(&paths[0])) {
+            let p = paths[0].clone();
+            self.spawn_job("info", "Reading archive".into(), format!("Reading {}", util::file_name_of(&p)), move |ctx| match ops::open(ctx, &p) {
+                Ok(a) => Outcome { ok: true, data: arc_info(&a, p.to_string_lossy().to_string()).to_string(), ..Default::default() },
+                Err(e) => fail(e),
+            });
+            return;
+        }
+        let (mut d, mut f, mut b, mut budget) = (0usize, 0usize, 0u64, 200_000usize);
+        for p in &paths {
+            match std::fs::symlink_metadata(p) {
+                Ok(m) if m.is_dir() => {
+                    d += 1;
+                    dir_stats(p, &mut d, &mut f, &mut b, &mut budget);
+                }
+                Ok(m) => {
+                    f += 1;
+                    b += m.len();
+                }
+                Err(_) => {}
+            }
+        }
+        let name = if paths.len() == 1 { util::file_name_of(&paths[0]) } else { format!("{} items", paths.len()) };
+        let v = json!({"kind": "files", "name": name, "location": self.rust().st.fs_dir.to_string_lossy(), "folders": util::group(d as u64), "files": util::group(f as u64), "totalSize": format!("{} ({})", util::human(b), plural(b as usize, "byte", "bytes")), "partial": budget == 0});
+        self.as_mut().job_finished(q("info"), true, QString::default(), q(v.to_string()));
+    }
+
+    pub fn start_find(mut self: Pin<&mut Self>, params: &QString) {
+        let p: Value = serde_json::from_str(&params.to_string()).unwrap_or(json!({}));
+        let masks = {
+            let m = util::split_masks(p["mask"].as_str().unwrap_or("*"));
+            if m.is_empty() { vec!["*".to_string()] } else { m }
+        };
+        let text = p["text"].as_str().unwrap_or("").to_string();
+        let match_case = p["matchCase"].as_bool().unwrap_or(false);
+        let recurse = p["subfolders"].as_bool().unwrap_or(true);
+        let in_archives = p["inArchives"].as_bool().unwrap_or(false);
+        if let Some(lv) = self.top() {
+            let hits = ops::find_in_index(&lv.arc.index, &lv.dir, &masks, recurse);
+            let res: Vec<Value> = hits.iter().map(|h| json!({"name": entry::base(h), "location": format!("{}/{}", lv.display, entry::parent(h)).trim_end_matches('/'), "archive": lv.display, "inner": h})).collect();
+            self.as_mut().job_finished(q("find"), true, QString::default(), q(Value::Array(res).to_string()));
+            return;
+        }
+        let root = self.rust().st.fs_dir.clone();
+        let hidden = *self.show_hidden();
+        self.spawn_job("find", "Find files".into(), format!("Searching in {}", root.display()), move |ctx| {
+            let mut res = Vec::new();
+            let needle = if match_case { text.clone().into_bytes() } else { text.to_lowercase().into_bytes() };
+            let mut stack = vec![root.clone()];
+            while let Some(dir) = stack.pop() {
+                if ctx.checkpoint().is_err() || res.len() >= 5000 {
+                    break;
+                }
+                ctx.progress(0, &dir.to_string_lossy());
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                for de in rd.flatten() {
+                    let name = de.file_name().to_string_lossy().to_string();
+                    if !hidden && name.starts_with('.') {
+                        continue;
+                    }
+                    let path = de.path();
+                    let Ok(md) = std::fs::symlink_metadata(&path) else { continue };
+                    if md.is_dir() {
+                        if recurse {
+                            stack.push(path.clone());
+                        }
+                        if text.is_empty() && util::any_wildcard(&masks, &name) {
+                            res.push(json!({"name": name, "location": dir.to_string_lossy(), "path": path.to_string_lossy()}));
+                        }
+                        continue;
+                    }
+                    if in_archives && util::looks_like_archive(&name) {
+                        let silent = Ctx::silent(Choice::No);
+                        if let Ok(a) = ops::open(&silent, &path) {
+                            for h in ops::find_in_index(&a.index, "", &masks, true) {
+                                res.push(json!({"name": entry::base(&h), "location": format!("{}/{}", path.display(), entry::parent(&h)).trim_end_matches('/'), "archive": path.to_string_lossy(), "inner": h}));
+                            }
+                        }
+                    }
+                    if !util::any_wildcard(&masks, &name) {
+                        continue;
+                    }
+                    if !text.is_empty() {
+                        if md.len() > 256 * 1024 * 1024 {
+                            continue;
+                        }
+                        let Ok(mut data) = std::fs::read(&path) else { continue };
+                        if !match_case {
+                            data.make_ascii_lowercase();
+                        }
+                        if !data.windows(needle.len().max(1)).any(|w| w == needle.as_slice()) {
+                            continue;
+                        }
+                    }
+                    res.push(json!({"name": name, "location": dir.to_string_lossy(), "path": path.to_string_lossy()}));
+                }
+            }
+            Outcome { ok: true, data: Value::Array(res).to_string(), ..Default::default() }
+        });
+    }
+
+    pub fn reveal(mut self: Pin<&mut Self>, result: &QString) {
+        let v: Value = serde_json::from_str(&result.to_string()).unwrap_or(json!({}));
+        if let (Some(archive), Some(inner)) = (v["archive"].as_str(), v["inner"].as_str()) {
+            if self.top().map(|lv| lv.display == archive).unwrap_or(false) {
+                self.as_mut().st().stack.last_mut().unwrap().dir = entry::parent(inner).to_string();
+                self.as_mut().rebuild();
+                self.select(&[entry::base(inner).to_string()]);
+            } else {
+                let p = PathBuf::from(archive);
+                self.open_archive(p, archive.to_string(), entry::parent(inner).to_string(), false, vec![entry::base(inner).to_string()]);
+            }
+            return;
+        }
+        if let Some(p) = v["path"].as_str() {
+            let p = PathBuf::from(p);
+            if let Some(parent) = p.parent() {
+                self.set_fs_dir(parent.to_path_buf(), vec![util::file_name_of(&p)]);
+            }
+        }
+    }
+
+    pub fn prepare_drag(self: Pin<&mut Self>, names: &QString) -> QString {
+        let names = names_of(names);
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let paths: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let ctx = Ctx::silent(Choice::Yes);
+            let Ok(dir) = ops::extract_temp(&ctx, &mut arc, &paths) else { return q("[]") };
+            let urls: Vec<String> = paths.iter().map(|p| file_url(&dir.join(p))).collect();
+            return q(serde_json::to_string(&urls).unwrap_or_default());
+        }
+        let urls: Vec<String> = names.iter().map(|n| file_url(&self.resolve_fs(n))).collect();
+        q(serde_json::to_string(&urls).unwrap_or_default())
+    }
+
+    pub fn read_view(&self, path: &QString, mode: &QString) -> QString {
+        let path = PathBuf::from(path.to_string());
+        let mode = mode.to_string();
+        let lower = path.to_string_lossy().to_lowercase();
+        let is_image = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico"].iter().any(|e| lower.ends_with(e));
+        if (mode == "auto" || mode == "image") && is_image {
+            return q(json!({"kind": "image", "url": file_url(&path)}).to_string());
+        }
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let mut data = Vec::new();
+        if let Ok(f) = std::fs::File::open(&path) {
+            use std::io::Read;
+            let _ = f.take(4 * 1024 * 1024).read_to_end(&mut data);
+        }
+        let binary = data.iter().take(8192).any(|&b| b == 0) || std::str::from_utf8(&data[..data.len().min(8192)]).is_err() && String::from_utf8_lossy(&data[..data.len().min(8192)]).matches('\u{FFFD}').count() > 32;
+        if mode == "hex" || (mode == "auto" && binary) {
+            let mut s = String::new();
+            for (i, chunk) in data.chunks(16).take(65536 / 16 * 4).enumerate() {
+                s.push_str(&format!("{:08X}  ", i * 16));
+                for j in 0..16 {
+                    match chunk.get(j) {
+                        Some(b) => s.push_str(&format!("{b:02X} ")),
+                        None => s.push_str("   "),
+                    }
+                    if j == 7 {
+                        s.push(' ');
+                    }
+                }
+                s.push(' ');
+                for &b in chunk {
+                    s.push(if (0x20..0x7f).contains(&b) { b as char } else { '.' });
+                }
+                s.push('\n');
+            }
+            return q(json!({"kind": "hex", "text": s, "size": util::group(size), "truncated": size > 262144}).to_string());
+        }
+        q(json!({"kind": "text", "text": String::from_utf8_lossy(&data), "size": util::group(size), "truncated": size > data.len() as u64}).to_string())
+    }
+
+    pub fn answer_password(mut self: Pin<&mut Self>, password: &QString, ok: bool) {
+        let pw = ok.then(|| password.to_string());
+        if let Some(tx) = &self.as_mut().st().answer_tx {
+            let _ = tx.send(Answer::Password(pw));
+        }
+    }
+
+    pub fn answer_conflict(mut self: Pin<&mut Self>, choice: &QString, new_name: &QString) {
+        let c = Choice::parse(&choice.to_string());
+        let n = Some(new_name.to_string()).filter(|s| !s.is_empty());
+        if let Some(tx) = &self.as_mut().st().answer_tx {
+            let _ = tx.send(Answer::Conflict(c, n));
+        }
+    }
+
+    pub fn cancel_job(mut self: Pin<&mut Self>) {
+        let st = self.as_mut().st();
+        if let Some(c) = &st.cancel {
+            c.store(true, Ordering::Relaxed);
+        }
+        if let Some(p) = &st.pause {
+            p.store(false, Ordering::Relaxed);
+        }
+        // unblock a worker waiting for an answer
+        if let Some(tx) = &st.answer_tx {
+            let _ = tx.send(Answer::Password(None));
+        }
+    }
+
+    pub fn set_job_paused(mut self: Pin<&mut Self>, paused: bool) {
+        if let Some(p) = &self.as_mut().st().pause {
+            p.store(paused, Ordering::Relaxed);
+        }
+        self.as_mut().set_paused(paused);
+    }
+
+    pub fn set_background(mut self: Pin<&mut Self>, background: bool) {
+        if let Some(b) = &self.as_mut().st().background {
+            b.store(background, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_default_password(mut self: Pin<&mut Self>, password: &QString) {
+        let pw = password.to_string();
+        ops::set_default_password(Some(pw.clone()).filter(|p| !p.is_empty()));
+        if let Some(lv) = self.as_mut().st().stack.last_mut() {
+            if !pw.is_empty() {
+                lv.arc.password = Some(pw);
+            }
+        }
+        self.rebuild();
+    }
+
+    pub fn list_dirs(&self, path: &QString) -> QString {
+        let p = expand(&path.to_string());
+        let mut dir = p.clone();
+        while !dir.is_dir() {
+            if !dir.pop() {
+                dir = PathBuf::from("/");
+                break;
+            }
+        }
+        let mut dirs: Vec<String> = std::fs::read_dir(&dir)
+            .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !n.starts_with('.')).collect())
+            .unwrap_or_default();
+        dirs.sort_by(|a, b| natural_cmp(&a.to_lowercase(), &b.to_lowercase()));
+        q(json!({"path": dir.to_string_lossy(), "parent": dir.parent().map(|p| p.to_string_lossy().to_string()), "dirs": dirs, "home": std::env::var("HOME").unwrap_or_default()}).to_string())
+    }
+
+    pub fn make_dir(mut self: Pin<&mut Self>, parent: &QString, name: &QString) -> QString {
+        let p = expand(&parent.to_string()).join(name.to_string());
+        match std::fs::create_dir_all(&p) {
+            Ok(()) => {
+                if self.top().is_none() {
+                    self.as_mut().rebuild();
+                }
+                q(p.to_string_lossy())
+            }
+            Err(e) => {
+                self.as_mut().error(q(format!("Cannot create folder: {e}")));
+                QString::default()
+            }
+        }
+    }
+
+    pub fn settings(&self) -> QString {
+        q(self.rust().st.settings.to_string())
+    }
+
+    pub fn save_settings(mut self: Pin<&mut Self>, json: &QString) {
+        if let Ok(v) = serde_json::from_str::<Value>(&json.to_string()) {
+            if let Some(o) = v.as_object() {
+                let st = self.as_mut().st();
+                for (k, val) in o {
+                    st.settings[k] = val.clone();
+                }
+                store_settings(&st.settings);
+            }
+        }
+        let (h, f) = {
+            let s = &self.rust().st.settings;
+            (s["showHidden"].as_bool().unwrap_or(false), s["flatView"].as_bool().unwrap_or(false))
+        };
+        self.as_mut().set_show_hidden(h);
+        self.as_mut().set_flat_view(f);
+        self.rebuild();
+    }
+
+    pub fn match_mask(&self, mask: &QString) -> QString {
+        let masks = util::split_masks(&mask.to_string());
+        let names: Vec<&str> = self.rust().st.view.iter().filter(|r| !r.up && util::any_wildcard(&masks, &r.n)).map(|r| r.n.as_str()).collect();
+        q(serde_json::to_string(&names).unwrap_or_default())
+    }
+
+    pub fn trash_paths(mut self: Pin<&mut Self>, paths: &QString) {
+        for p in names_of(paths) {
+            if !ops::trash(Path::new(&p)) {
+                self.as_mut().error(q(format!("Cannot move {p} to the trash")));
+            }
+        }
+        if self.top().is_none() {
+            self.rebuild();
+        }
+    }
+
+    pub fn url_paths(&self, urls: &QString) -> QString {
+        let v: Vec<String> = names_of(urls).iter().map(|u| expand(u).to_string_lossy().to_string()).collect();
+        q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn full_paths(&self, names: &QString) -> QString {
+        let v: Vec<String> = names_of(names)
+            .iter()
+            .map(|n| match self.top() {
+                Some(lv) => format!("{}/{}", lv.display, self.arc_path_of(n)),
+                None => self.resolve_fs(n).to_string_lossy().to_string(),
+            })
+            .collect();
+        q(v.join("\n"))
+    }
+
+    pub fn copy_files(self: Pin<&mut Self>, names: &QString) {
+        let urls: Vec<String> = serde_json::from_str(&self.prepare_drag(names).to_string()).unwrap_or_default();
+        if !urls.is_empty() {
+            qobject::set_clipboard(&urls.join("\n"), true);
+        }
+    }
+
+    pub fn copy_names(&self, names: &QString) {
+        qobject::set_clipboard(&self.full_paths(names).to_string(), false);
+    }
+
+    pub fn paste_paths(&self) -> QString {
+        let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
+        q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn is_archive_name(&self, name: &QString) -> bool {
+        util::looks_like_archive(&name.to_string())
+    }
+}

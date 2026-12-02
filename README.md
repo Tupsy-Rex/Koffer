@@ -1,0 +1,41 @@
+# QRAR
+
+A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayland), written in Rust with [cxx-qt](https://github.com/KDAB/cxx-qt). The workflow follows the classic Windows archiver layout: a file-manager view, big toolbar commands, and the familiar dialogs.
+
+## Features
+
+- Toolbar: **Add, Extract To, Test, View, Delete, Find, Wizard, Info, Repair**
+- Browse folders and archives in one details list (Name, Size, Packed, Type, Modified, CRC32). Double-click to open archives, archives nested inside archives, and files.
+- **Archive name and parameters** dialog: format, compression method, dictionary size, split to volumes, update mode, delete after archiving, solid, recovery record, test, lock, password with encrypted file names, and exclude masks
+- **Extraction path and options** dialog: destination history plus a folder browser, update and overwrite modes, keep broken files, relative/full/no paths, delete archive after extraction
+- **Confirm file replace** prompt with Yes / Yes to All / No / No to All / Rename / Cancel
+- Progress window with Background, Pause and Cancel
+- Password prompts with retry, and a default password (Ctrl+P)
+- Drag files out to Dolphin and drop files in; copy and paste through the clipboard
+- Find files (also inside archives), internal viewer (text/hex/image), favorites, flat folders view
+- Edits made to files opened from an archive can be written back into the archive
+- Dolphin context menu: Add to archive…, Add to .7z/.zip, Extract files…, Extract Here, Extract to subfolder
+
+## Formats
+
+| Format | Open / extract / test | Create / add / delete / rename |
+|---|---|---|
+| 7z, zip | yes (7-Zip) | yes (7-Zip) |
+| rar | yes (7-Zip) | only when the `rar` CLI is installed |
+| tar, tar.gz, tar.bz2, tar.xz, tar.zst | yes (pure Rust) | yes (pure Rust) |
+| iso, cab, wim, cpio, arj, lzh, deb, rpm… | yes (7-Zip) | no |
+
+## Build & install
+
+Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, `7zip`.
+
+```sh
+./install.sh      # builds and installs to ~/.local
+./uninstall.sh
+```
+
+Or run from the source tree: `cargo run --release -- [path]`.
+
+## Keyboard
+
+Alt+A add · Alt+E extract · Alt+W extract without confirmation · Alt+T test · Alt+V view · Del delete · F2 rename · F3 find · Alt+I info · Alt+R repair · Alt+Z wizard · Backspace up · Insert select and move down · Gray + / − / * select group · Ctrl+P default password · F5 refresh · F7 new folder.

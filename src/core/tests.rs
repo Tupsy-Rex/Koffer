@@ -1,0 +1,99 @@
+//! Integration tests against the real 7z binary and the tar backend.
+use super::job::{Choice, Ctx};
+use super::ops::{self, AddSpec, ExtractOpts};
+use super::util;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn fixture() -> PathBuf {
+    let d = util::new_temp_dir("fixture");
+    fs::create_dir_all(d.join("src/sub")).unwrap();
+    fs::write(d.join("src/a.txt"), "hello").unwrap();
+    fs::write(d.join("src/sub/b.txt"), "world").unwrap();
+    fs::write(d.join("src/-dash.txt"), "dash").unwrap();
+    d
+}
+
+fn add(dir: &Path, name: &str, fmt: &str, items: &[&str], prefix: &str, pw: &str) -> PathBuf {
+    let ctx = Ctx::silent(Choice::Yes);
+    let spec = AddSpec {
+        archive: dir.join(name).to_string_lossy().into(),
+        format: fmt.into(),
+        level: 3,
+        base_dir: dir.join("src").to_string_lossy().into(),
+        items: items.iter().map(|s| s.to_string()).collect(),
+        prefix: prefix.into(),
+        password: pw.into(),
+        encrypt_names: !pw.is_empty(),
+        ..Default::default()
+    };
+    ops::add(&ctx, &spec).unwrap();
+    dir.join(name)
+}
+
+fn roundtrip(fmt: &str, name: &str) {
+    let d = fixture();
+    let arc = add(&d, name, fmt, &["a.txt", "sub", "-dash.txt"], "", "");
+    let ctx = Ctx::silent(Choice::Yes);
+    let mut o = ops::open(&ctx, &arc).unwrap();
+    assert!(o.index.get("sub/b.txt").is_some(), "{fmt}: {:?}", o.index.entries);
+    assert!(o.index.get("-dash.txt").is_some());
+    // add into a sub folder of the archive
+    add(&d, name, fmt, &["a.txt"], "sub/deeper", "");
+    let mut o2 = ops::open(&ctx, &arc).unwrap();
+    assert!(o2.index.get("sub/deeper/a.txt").is_some(), "{fmt}: prefix add");
+    // relative extraction of the "sub" folder contents
+    let out = d.join("out");
+    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 0, keep_broken: false };
+    ops::extract(&ctx, &mut o2, &["sub/b.txt".into(), "sub/deeper".into()], "sub", &opts).unwrap();
+    assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "world");
+    assert_eq!(fs::read_to_string(out.join("deeper/a.txt")).unwrap(), "hello");
+    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".qrar")));
+    // skip-existing keeps the modified file
+    fs::write(out.join("b.txt"), "local").unwrap();
+    let skip = ExtractOpts { overwrite: 2, ..opts.clone() };
+    ops::extract(&ctx, &mut o2, &["sub/b.txt".into()], "sub", &skip).unwrap();
+    assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "local");
+    // rename automatically
+    let ren = ExtractOpts { overwrite: 3, ..opts.clone() };
+    ops::extract(&ctx, &mut o2, &["sub/b.txt".into()], "sub", &ren).unwrap();
+    assert!(out.join("b(1).txt").exists());
+    // test
+    assert!(ops::test(&ctx, &mut o2).unwrap(), "{fmt}: test");
+    // rename + delete
+    ops::rename(&ctx, &mut o2, "sub", "renamed").unwrap();
+    let mut o3 = ops::open(&ctx, &arc).unwrap();
+    assert!(o3.index.get("renamed/b.txt").is_some(), "{fmt}: rename {:?}", o3.index.entries.iter().map(|e| &e.path).collect::<Vec<_>>());
+    ops::delete(&ctx, &mut o3, &["renamed".into()]).unwrap();
+    let o4 = ops::open(&ctx, &arc).unwrap();
+    assert!(o4.index.get("renamed").is_none() && o4.index.get("renamed/b.txt").is_none(), "{fmt}: delete");
+    assert!(o4.index.get("a.txt").is_some());
+    drop(o);
+}
+
+#[test]
+fn roundtrip_7z() { roundtrip("7z", "t.7z"); }
+#[test]
+fn roundtrip_zip() { roundtrip("zip", "t.zip"); }
+#[test]
+fn roundtrip_targz() { roundtrip("tar.gz", "t.tar.gz"); }
+#[test]
+fn roundtrip_tarzst() { roundtrip("tar.zst", "t.tar.zst"); }
+
+#[test]
+fn password_flow() {
+    let d = fixture();
+    let arc = add(&d, "p.7z", "7z", &["a.txt"], "", "s3cret");
+    // no password -> listing asks; we answer wrong then right
+    let tries = std::sync::Mutex::new(vec!["wrong".to_string(), "s3cret".to_string()]);
+    let ctx = Ctx::new(Box::new(|_, _| {}), Box::new(move |_, _| tries.lock().unwrap().pop().map(|_| String::new()).and(None).or(None)), Box::new(|_| (Choice::Yes, None)));
+    assert!(matches!(ops::open(&ctx, &arc), Err(super::job::OpError::Cancelled)));
+    let answers = std::sync::Mutex::new(vec!["s3cret".to_string(), "wrong".to_string()]);
+    let ctx = Ctx::new(Box::new(|_, _| {}), Box::new(move |_, _| answers.lock().unwrap().pop()), Box::new(|_| (Choice::Yes, None)));
+    let mut o = ops::open(&ctx, &arc).unwrap();
+    assert!(o.props.headers_encrypted);
+    let out = d.join("pout");
+    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false };
+    ops::extract(&ctx, &mut o, &[], "", &opts).unwrap();
+    assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
+}
