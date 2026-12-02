@@ -7,7 +7,8 @@ import org.kde.kirigami as Kirigami
 // inline rename, drag out to the file manager and drop in from it.
 FocusScope {
     id: ft
-    property var rows: []
+    property var model: null
+    property int count: 0
     property bool inArchive: false
     property int sortColumn: 0
     property bool sortAscending: true
@@ -38,24 +39,35 @@ FocusScope {
     SystemPalette { id: sys; colorGroup: SystemPalette.Active }
     FontMetrics { id: fontMetrics }
 
+    // Model access: `model` is the Rust Backend (a QAbstractListModel).
+    // Plain JS cache (mutating its field does not notify), so bindings may call allNames().
+    readonly property var _cache: ({ names: null })
+    function allNames() {
+        if (_cache.names === null) _cache.names = model ? JSON.parse(model.rowNames()) : []
+        return _cache.names
+    }
+    // For the self-test: the instantiated delegate for row i (null if not created).
+    function delegateItem(i) { return list.itemAtIndex(i) }
+    function nameAt(i) { return model ? model.rowName(i) : "" }
+    function upAt(i) { return model ? model.rowIsUp(i) : false }
+    function dirAt(i) { return model ? model.rowIsDir(i) : false }
+
     function cellText(r, c) {
         switch (c) {
-        case 0: return r.n + (r.e ? "*" : "")
-        case 1: return r.s
-        case 2: return r.p
-        case 3: return r.t
-        case 4: return r.m
-        case 5: return r.c
-        case 6: return r.x
-        case 7: return r.a
+        case 0: return r.name + (r.encrypted ? "*" : "")
+        case 1: return r.size
+        case 2: return r.packed
+        case 3: return r.kind
+        case 4: return r.modified
+        case 5: return r.crc
+        case 6: return r.method
+        case 7: return r.attrs
         }
         return ""
     }
     function selectedNames() {
-        var out = []
-        for (var i = 0; i < rows.length; i++)
-            if (!rows[i].up && selected[rows[i].n] === true) out.push(rows[i].n)
-        return out
+        if (selCount === 0) return []
+        return allNames().filter(function (n) { return selected[n] === true })
     }
     function recount() {
         var c = 0
@@ -75,50 +87,46 @@ FocusScope {
         recount()
     }
     function clearSelection() { setSelection([]) }
-    function selectAll() {
-        var n = []
-        for (var i = 0; i < rows.length; i++) if (!rows[i].up) n.push(rows[i].n)
-        setSelection(n)
-    }
+    function selectAll() { setSelection(allNames()) }
     function invertSelection() {
-        var n = []
-        for (var i = 0; i < rows.length; i++) if (!rows[i].up && selected[rows[i].n] !== true) n.push(rows[i].n)
-        setSelection(n)
+        setSelection(allNames().filter(function (n) { return selected[n] !== true }))
     }
     function toggle(i) {
-        var r = rows[i]
-        if (!r || r.up) return
-        addToSelection([r.n], selected[r.n] !== true)
+        if (i < 0 || i >= count || upAt(i)) return
+        var n = nameAt(i)
+        addToSelection([n], selected[n] !== true)
     }
     function selectRange(a, b) {
-        var lo = Math.min(a, b), hi = Math.max(a, b), n = []
-        for (var i = lo; i <= hi; i++) if (rows[i] && !rows[i].up) n.push(rows[i].n)
+        var lo = Math.max(0, Math.min(a, b)), hi = Math.min(count - 1, Math.max(a, b)), n = []
+        for (var i = lo; i <= hi; i++) if (!upAt(i)) n.push(nameAt(i))
         setSelection(n)
     }
     function setCurrent(i, mods) {
-        if (rows.length === 0) return
-        i = Math.max(0, Math.min(rows.length - 1, i))
+        if (count === 0) return
+        i = Math.max(0, Math.min(count - 1, i))
         currentIndex = i
         list.positionViewAtIndex(i, ListView.Contain)
         if (mods & Qt.ShiftModifier) {
             selectRange(anchorIndex, i)
         } else if (!(mods & Qt.ControlModifier)) {
             anchorIndex = i
-            if (rows[i].up) clearSelection()
-            else setSelection([rows[i].n])
+            if (upAt(i)) clearSelection()
+            else setSelection([nameAt(i)])
         }
     }
-    function currentName() { return rows[currentIndex] ? rows[currentIndex].n : "" }
+    function currentName() { return currentIndex < count ? nameAt(currentIndex) : "" }
     // Names to act on: the selection, or the focused item if nothing is selected.
     function targetNames() {
         var s = selectedNames()
-        if (s.length === 0 && rows[currentIndex] && !rows[currentIndex].up) s = [rows[currentIndex].n]
+        if (s.length === 0 && currentIndex < count && !upAt(currentIndex)) s = [nameAt(currentIndex)]
         return s
     }
+    function indexOfName(name) {
+        for (var i = 0; i < count; i++) if (nameAt(i) === name) return i
+        return -1
+    }
     function focusNames(names) {
-        var idx = -1
-        if (names.length > 0)
-            for (var i = 0; i < rows.length; i++) if (rows[i].n === names[0]) { idx = i; break }
+        var idx = names.length > 0 ? indexOfName(names[0]) : -1
         if (idx >= 0) {
             currentIndex = idx
             anchorIndex = idx
@@ -132,29 +140,34 @@ FocusScope {
         }
         ft.forceActiveFocus()
     }
-    onRowsChanged: {
-        var keep = []
-        for (var i = 0; i < rows.length; i++) if (selected[rows[i].n] === true) keep.push(rows[i].n)
-        setSelection(keep)
-        if (currentIndex >= rows.length) currentIndex = Math.max(0, rows.length - 1)
+    Connections {
+        target: ft.model
+        function onModelReset() {
+            ft._cache.names = null
+            if (ft.selCount > 0) {
+                var all = ft.allNames()
+                ft.setSelection(all.filter(function (n) { return ft.selected[n] === true }))
+            }
+            if (ft.currentIndex >= ft.count) ft.currentIndex = Math.max(0, ft.count - 1)
+        }
     }
 
     function startRename() {
-        var r = rows[currentIndex]
-        if (!r || r.up) return
+        if (currentIndex >= count || upAt(currentIndex)) return
+        var name = nameAt(currentIndex)
         list.positionViewAtIndex(currentIndex, ListView.Contain)
         var item = list.itemAtIndex(currentIndex)
         if (!item) return
         var p = item.mapToItem(ft, 22, 0)
-        renameField.oldName = r.n
-        renameField.text = r.n
+        renameField.oldName = name
+        renameField.text = name
         renameField.x = p.x
         renameField.y = p.y
         renameField.width = Math.max(160, widths[0] - 24)
         renameField.visible = true
         renameField.forceActiveFocus()
-        var dot = r.d ? -1 : r.n.lastIndexOf(".")
-        renameField.select(0, dot > 0 ? dot : r.n.length)
+        var dot = dirAt(currentIndex) ? -1 : name.lastIndexOf(".")
+        renameField.select(0, dot > 0 ? dot : name.length)
     }
 
     function beginDrag(urls) {
@@ -197,7 +210,7 @@ FocusScope {
         case Qt.Key_PageUp: setCurrent(currentIndex - page, m); break
         case Qt.Key_PageDown: setCurrent(currentIndex + page, m); break
         case Qt.Key_Home: setCurrent(0, m); break
-        case Qt.Key_End: setCurrent(rows.length - 1, m); break
+        case Qt.Key_End: setCurrent(count - 1, m); break
         case Qt.Key_Return:
         case Qt.Key_Enter: if (currentName() !== "") activated(currentName()); break
         case Qt.Key_Backspace: activated(".."); break
@@ -213,8 +226,9 @@ FocusScope {
             if (e.text.length === 1 && e.text >= " " && !(m & (Qt.ControlModifier | Qt.AltModifier))) {
                 typed += e.text.toLowerCase()
                 typeTimer.restart()
-                for (var i = 0; i < rows.length; i++) {
-                    if (!rows[i].up && rows[i].n.toLowerCase().indexOf(typed) === 0) { setCurrent(i, 0); break }
+                var all = allNames(), off = count - all.length
+                for (var i = 0; i < all.length; i++) {
+                    if (all[i].toLowerCase().indexOf(typed) === 0) { setCurrent(i + off, 0); break }
                 }
             } else {
                 return
@@ -296,7 +310,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: ft.rows
+            model: ft.model
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.HorizontalAndVerticalFlick
             contentWidth: Math.max(width, ft.totalWidth)
@@ -325,9 +339,20 @@ FocusScope {
 
             delegate: Rectangle {
                 id: rowItem
-                required property var modelData
                 required property int index
-                readonly property bool isSel: ft.selCount >= 0 && ft.selected[modelData.n] === true && !modelData.up
+                required property string name
+                required property bool isDir
+                required property bool isUp
+                required property string size
+                required property string packed
+                required property string kind
+                required property string modified
+                required property string crc
+                required property string method
+                required property string attrs
+                required property string iconName
+                required property bool encrypted
+                readonly property bool isSel: ft.selCount >= 0 && ft.selected[name] === true && !isUp
                 readonly property bool isCur: index === ft.currentIndex
                 width: list.contentWidth
                 height: ft.rowHeight
@@ -354,7 +379,7 @@ FocusScope {
                             Kirigami.Icon {
                                 id: icon
                                 visible: cell.modelData === 0
-                                source: rowItem.modelData.i
+                                source: rowItem.iconName
                                 width: 16
                                 height: 16
                                 x: 4
@@ -367,7 +392,7 @@ FocusScope {
                                 anchors.rightMargin: 6
                                 verticalAlignment: Text.AlignVCenter
                                 horizontalAlignment: (cell.modelData === 1 || cell.modelData === 2) ? Text.AlignRight : Text.AlignLeft
-                                text: ft.cellText(rowItem.modelData, cell.modelData)
+                                text: ft.cellText(rowItem, cell.modelData)
                                 color: rowItem.isSel ? sys.highlightedText : sys.text
                                 elide: cell.modelData === 0 ? Text.ElideMiddle : Text.ElideRight
                                 font.family: cell.modelData === 5 ? "monospace" : Qt.application.font.family
@@ -410,14 +435,14 @@ FocusScope {
                     }
                     onReleased: if (pendingSingle && !dragged) ft.setCurrent(rowItem.index, 0)
                     onPositionChanged: (m) => {
-                        if (!pressed || dragged || rowItem.modelData.up || !(pressedButtons & Qt.LeftButton)) return
+                        if (!pressed || dragged || rowItem.isUp || !(pressedButtons & Qt.LeftButton)) return
                         if (Math.abs(m.x - pressAt.x) + Math.abs(m.y - pressAt.y) > 10) {
                             dragged = true
                             if (!rowItem.isSel) ft.setCurrent(rowItem.index, 0)
                             ft.dragOutRequested()
                         }
                     }
-                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(rowItem.modelData.n) }
+                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(rowItem.name) }
                 }
             }
         }

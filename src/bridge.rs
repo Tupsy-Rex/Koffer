@@ -6,6 +6,14 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qmodelindex.h");
+        type QModelIndex = cxx_qt_lib::QModelIndex;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+        include!("cxx-qt-lib/qhash.h");
+        type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+        include!(<QtCore/QAbstractListModel>);
+        type QAbstractListModel;
     }
 
     unsafe extern "C++" {
@@ -21,11 +29,12 @@ pub mod qobject {
     unsafe extern "RustQt" {
         #[qobject]
         #[qml_element]
+        #[base = QAbstractListModel]
         #[qproperty(QString, location)]
         #[qproperty(QString, title)]
         #[qproperty(bool, in_archive)]
         #[qproperty(bool, writable)]
-        #[qproperty(QString, rows)]
+        #[qproperty(i32, count)]
         #[qproperty(QString, total_text)]
         #[qproperty(QString, comment)]
         #[qproperty(bool, busy)]
@@ -148,6 +157,42 @@ pub mod qobject {
         fn is_archive_name(self: &Backend, name: &QString) -> bool;
     }
 
+    // QAbstractListModel plumbing: the file list is exposed to QML as a real model.
+    unsafe extern "RustQt" {
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        fn begin_reset_model(self: Pin<&mut Backend>);
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        fn end_reset_model(self: Pin<&mut Backend>);
+    }
+
+    unsafe extern "RustQt" {
+        #[qinvokable]
+        #[cxx_override]
+        fn data(self: &Backend, index: &QModelIndex, role: i32) -> QVariant;
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &Backend, parent: &QModelIndex) -> i32;
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &Backend) -> QHash_i32_QByteArray;
+        #[qinvokable]
+        #[cxx_name = "rowName"]
+        fn row_name(self: &Backend, row: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "rowIsUp"]
+        fn row_is_up(self: &Backend, row: i32) -> bool;
+        #[qinvokable]
+        #[cxx_name = "rowIsDir"]
+        fn row_is_dir(self: &Backend, row: i32) -> bool;
+        #[qinvokable]
+        #[cxx_name = "rowNames"]
+        fn row_names(self: &Backend) -> QString;
+    }
+
     impl cxx_qt::Threading for Backend {}
 }
 
@@ -157,8 +202,7 @@ use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
 use crate::core::util;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::QString;
-use serde::Serialize;
+use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,7 +221,7 @@ enum Answer {
     Conflict(Choice, Option<String>),
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default)]
 struct Row {
     n: String,
     d: bool,
@@ -191,13 +235,9 @@ struct Row {
     a: String,
     i: String,
     e: bool,
-    #[serde(skip)]
     size: u64,
-    #[serde(skip)]
     packed: u64,
-    #[serde(skip)]
     mtime: i64,
-    #[serde(skip)]
     path: String,
 }
 
@@ -232,7 +272,7 @@ pub struct BackendRust {
     title: QString,
     in_archive: bool,
     writable: bool,
-    rows: QString,
+    count: i32,
     total_text: QString,
     comment: QString,
     busy: bool,
@@ -259,7 +299,7 @@ impl Default for BackendRust {
             title: q("QRAR"),
             in_archive: false,
             writable: false,
-            rows: q("[]"),
+            count: 0,
             total_text: QString::default(),
             comment: QString::default(),
             busy: false,
@@ -568,8 +608,11 @@ impl qobject::Backend {
             if asc { o } else { o.reverse() }
         });
         let in_archive = self.top().is_some();
-        let json = serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into());
+        let n = rows.len() as i32;
+        self.as_mut().begin_reset_model();
         self.as_mut().st().view = rows;
+        self.as_mut().end_reset_model();
+        self.as_mut().set_count(n);
         self.as_mut().set_in_archive(in_archive);
         self.as_mut().set_writable(writable);
         self.as_mut().set_location(q(&location));
@@ -577,7 +620,6 @@ impl qobject::Backend {
         self.as_mut().set_total_text(q(&total));
         self.as_mut().set_comment(q(&comment));
         self.as_mut().set_has_password(has_pw);
-        self.as_mut().set_rows(q(&json));
     }
 
     fn select(mut self: Pin<&mut Self>, names: &[String]) {
@@ -1766,5 +1808,66 @@ impl qobject::Backend {
 
     pub fn is_archive_name(&self, name: &QString) -> bool {
         util::looks_like_archive(&name.to_string())
+    }
+}
+
+// ---------- list model ----------
+
+const ROLES: [&str; 12] = ["name", "isDir", "isUp", "size", "packed", "kind", "modified", "crc", "method", "attrs", "iconName", "encrypted"];
+const ROLE_BASE: i32 = 0x0100; // Qt::UserRole
+
+impl qobject::Backend {
+    fn row_at(&self, row: i32) -> Option<&Row> {
+        usize::try_from(row).ok().and_then(|r| self.rust().st.view.get(r))
+    }
+
+    pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(r) = self.row_at(index.row()) else { return QVariant::default() };
+        let s = |v: &str| QVariant::from(&q(v));
+        match role - ROLE_BASE {
+            0 => s(&r.n),
+            1 => QVariant::from(&r.d),
+            2 => QVariant::from(&r.up),
+            3 => s(&r.s),
+            4 => s(&r.p),
+            5 => s(&r.t),
+            6 => s(&r.m),
+            7 => s(&r.c),
+            8 => s(&r.x),
+            9 => s(&r.a),
+            10 => s(&r.i),
+            11 => QVariant::from(&r.e),
+            _ => QVariant::default(),
+        }
+    }
+
+    pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
+        self.rust().st.view.len() as i32
+    }
+
+    pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        let mut h = QHash::<QHashPair_i32_QByteArray>::default();
+        for (i, name) in ROLES.iter().enumerate() {
+            h.insert(ROLE_BASE + i as i32, QByteArray::from(*name));
+        }
+        h
+    }
+
+    pub fn row_name(&self, row: i32) -> QString {
+        self.row_at(row).map(|r| q(&r.n)).unwrap_or_default()
+    }
+
+    pub fn row_is_up(&self, row: i32) -> bool {
+        self.row_at(row).map(|r| r.up).unwrap_or(false)
+    }
+
+    pub fn row_is_dir(&self, row: i32) -> bool {
+        self.row_at(row).map(|r| r.d).unwrap_or(false)
+    }
+
+    /// Names of all non-".." rows in view order (used for range/all/invert selection).
+    pub fn row_names(&self) -> QString {
+        let v: Vec<&str> = self.rust().st.view.iter().filter(|r| !r.up).map(|r| r.n.as_str()).collect();
+        q(serde_json::to_string(&v).unwrap_or_default())
     }
 }

@@ -101,8 +101,8 @@ ApplicationWindow {
     }
     function doView() {
         var n = table.currentName()
-        var r = table.rows[table.currentIndex]
-        if (!r || r.up || r.d) return
+        var i = table.currentIndex
+        if (i >= table.count || backend.rowIsUp(i) || backend.rowIsDir(i)) return
         backend.startView(n)
     }
     function activate(name) {
@@ -343,7 +343,8 @@ ApplicationWindow {
         FileTable {
             id: table
             SplitView.fillWidth: true
-            rows: root.parseOr(backend.rows, [])
+            model: backend
+            count: backend.count
             inArchive: backend.inArchive
             sortColumn: backend.sortColumn
             sortAscending: backend.sortAscending
@@ -570,10 +571,180 @@ ApplicationWindow {
                 dest: dirOf(files[0]), update: 0, overwrite: sets.overwrite || 0, paths: 0,
                 keepBroken: false, subfolders: s.mode === "extractsub"
             }))
+        } else if (s.mode === "selftest") {
+            selftest.start(s.path)
         } else if (root.headless) {
             Qt.quit()
         }
         refreshFavorites()
         table.forceActiveFocus()
+    }
+
+    // ---------- self-test (qrar --selftest DIR, run offscreen by `cargo test`) ----------
+
+    Item {
+        id: selftest
+        property var steps: []
+        property int step: 0
+        property int waited: 0
+        property var failures: []
+        property string dir: ""
+        property bool jobDone: false
+        property bool jobOk: false
+        property string jobMessage: ""
+
+        function check(cond, msg) {
+            if (!cond) failures.push(msg)
+            console.log((cond ? "ok   " : "FAIL ") + msg)
+        }
+        function names() { return table.allNames() }
+        function has(list, n) { return list.indexOf(n) >= 0 }
+        function resetJob() { jobDone = false; jobOk = false; jobMessage = "" }
+        function closeAll() {
+            var wins = [addDialog, extractDialog, settingsDialog, findDialog, wizard, favoritesDialog, messages, textPrompt, replaceDialog, passwordDialog, progressWin, infoDialog]
+            for (var i = 0; i < wins.length; i++) if (wins[i].visible) wins[i].close()
+        }
+
+        Connections {
+            target: backend
+            enabled: root.startup.mode === "selftest"
+            function onJobFinished(kind, ok, message, data) {
+                selftest.jobDone = true
+                selftest.jobOk = ok
+                selftest.jobMessage = message
+            }
+        }
+        Timer { id: stepper; interval: 100; repeat: true; onTriggered: selftest.tick() }
+
+        function start(d) {
+            dir = d
+            root.lastExtract = { openAfter: false, deleteArchive: 0 }
+            steps = [
+                function () { backend.navigate(dir); return true },
+                function () {
+                    if (backend.busy || backend.location !== dir || table.count < 3) return false
+                    var it = table.delegateItem(0)
+                    check(it !== null && it.name === "..", "first row is '..' (model data reaches the delegate)")
+                    check(has(names(), "docs") && has(names(), "demo.7z"), "folder lists docs and demo.7z")
+                    return true
+                },
+                function () {
+                    table.selectAll()
+                    check(table.selCount === table.count - 1, "select all selects every item except '..'")
+                    table.invertSelection()
+                    check(table.selCount === 0, "invert selection clears it")
+                    table.setCurrent(table.indexOfName("docs"), 0)
+                    check(JSON.stringify(table.targetNames()) === '["docs"]', "clicking a row selects exactly it")
+                    check(backend.selectionText(JSON.stringify(table.selectedNames())).indexOf("Selected 1 folder") === 0, "status bar selection text")
+                    return true
+                },
+                function () { root.activate("demo.7z"); return true },
+                function () {
+                    if (!backend.inArchive || backend.busy) return false
+                    check(table.indexOfName("docs") >= 0, "archive root shows docs")
+                    check(table.columns.length === 6, "archive view has 6 columns")
+                    root.activate("docs")
+                    return true
+                },
+                function () {
+                    if (table.indexOfName("readme.txt") < 0) return false
+                    check(backend.location.endsWith("demo.7z/docs"), "entered a folder inside the archive")
+                    var i = table.indexOfName("readme.txt")
+                    table.setCurrent(i, 0)
+                    var it = table.delegateItem(i)
+                    check(it !== null && it.size === "6" && it.crc.length === 8, "readme.txt shows size 6 and a CRC32")
+                    return true
+                },
+                function () {
+                    addDialog.openWith(root.parseOr(backend.addDefaults("[]", JSON.stringify([dir + "/docs/readme.txt"])), {}))
+                    check(addDialog.visible, "Add dialog opens")
+                    extractDialog.openFor(["readme.txt"], root.parseOr(backend.extractDefaults('["readme.txt"]'), {}))
+                    check(extractDialog.visible, "Extract dialog opens")
+                    settingsDialog.openSettings()
+                    check(settingsDialog.visible, "Settings dialog opens")
+                    findDialog.open()
+                    check(findDialog.visible, "Find dialog opens")
+                    wizard.start()
+                    check(wizard.visible, "Wizard opens")
+                    favoritesDialog.openList()
+                    check(favoritesDialog.visible, "Favorites dialog opens")
+                    messages.showText("Self-test", "message", false)
+                    check(messages.visible, "Messages dialog opens")
+                    textPrompt.ask("Self-test", "label", "value", null)
+                    check(textPrompt.visible, "Text prompt opens")
+                    replaceDialog.ask({ path: dir + "/x", name: "x", existingSize: "1 bytes", existingTime: "", newSize: "2 bytes", newTime: "" })
+                    check(replaceDialog.visible, "Replace dialog opens")
+                    passwordDialog.ask("demo.7z", true)
+                    check(passwordDialog.visible, "Password dialog opens")
+                    progressWin.open()
+                    check(progressWin.visible, "Progress window opens")
+                    closeAll()
+                    resetJob()
+                    backend.startInfo("[]")
+                    return true
+                },
+                function () {
+                    if (!infoDialog.visible) return false
+                    check(infoDialog.info.kind === "archive" && infoDialog.info.files === "3", "Info shows 3 files in the archive")
+                    infoDialog.close()
+                    backend.goUp()
+                    backend.goUp()
+                    return true
+                },
+                function () {
+                    if (backend.inArchive) return false
+                    check(JSON.stringify(table.selectedNames()) === '["demo.7z"]', "leaving the archive selects it in the folder")
+                    resetJob()
+                    backend.startExtract('["demo.7z"]', JSON.stringify({ dest: dir + "/out", update: 0, overwrite: 1, paths: 0, keepBroken: false, subfolders: false }))
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    check(jobOk, "extract job succeeds " + jobMessage)
+                    check(has(JSON.parse(backend.listDirs(dir + "/out")).dirs, "docs"), "extracted docs/ into out/")
+                    resetJob()
+                    backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk, "add job creates new.tar.zst " + jobMessage)
+                    check(has(names(), "new.tar.zst"), "new archive appears in the list")
+                    resetJob()
+                    backend.startTest('["new.tar.zst"]')
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    check(jobOk, "test job reports no errors " + jobMessage)
+                    closeAll()
+                    return true
+                }
+            ]
+            stepper.start()
+        }
+        function tick() {
+            if (step >= steps.length) {
+                stepper.stop()
+                console.log(failures.length ? "SELFTEST FAIL (" + failures.length + ")" : "SELFTEST PASS")
+                Qt.exit(failures.length ? 1 : 0)
+                return
+            }
+            var done = false
+            try {
+                done = steps[step]()
+            } catch (e) {
+                check(false, "step " + step + " threw: " + e)
+                done = true
+            }
+            if (done) {
+                step++
+                waited = 0
+            } else if (++waited > 100) {
+                check(false, "step " + step + " timed out")
+                step++
+                waited = 0
+            }
+        }
     }
 }

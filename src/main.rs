@@ -43,11 +43,12 @@ fn main() {
             "--extract" => req = json!({"mode": "extract", "files": files}),
             "--extract-here" => req = json!({"mode": "extracthere", "files": files}),
             "--extract-subdir" => req = json!({"mode": "extractsub", "files": files}),
+            "--selftest" => req = json!({"mode": "selftest", "path": files.first().cloned().unwrap_or_default()}),
             p => req = json!({"mode": "browse", "path": absolute(p)}),
         }
     }
     core::util::cleanup_stale();
-    let headless = req["mode"] != "browse";
+    let headless = req["mode"] != "browse" && req["mode"] != "selftest";
     let _ = bridge::STARTUP.set(req);
     core::ops::set_trash_fn(|p| bridge::qobject::move_to_trash(p));
     let code = bridge::qobject::qrar_run(headless);
