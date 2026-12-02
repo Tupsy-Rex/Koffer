@@ -12,7 +12,7 @@ FocusScope {
     property bool inArchive: false
     property int sortColumn: 0
     property bool sortAscending: true
-    readonly property var colTitles: ["Name", "Size", "Packed", "Type", "Modified", "CRC32", "Method", "Attributes"]
+    readonly property var colTitles: [qsTr("Name"), qsTr("Size"), qsTr("Packed"), qsTr("Type"), qsTr("Modified"), qsTr("CRC32"), qsTr("Method"), qsTr("Attributes")]
     property var extraColumns: []
     readonly property var columns: inArchive ? [0, 1, 2, 3, 4, 5].concat(extraColumns) : [0, 1, 3, 4]
     property var widths: [320, 110, 110, 170, 130, 80, 150, 110]
@@ -195,8 +195,8 @@ FocusScope {
 
     Menu {
         id: columnMenu
-        MenuItem { text: "Method"; checkable: true; checked: ft.extraColumns.indexOf(6) >= 0; onTriggered: ft.toggleColumn(6) }
-        MenuItem { text: "Attributes"; checkable: true; checked: ft.extraColumns.indexOf(7) >= 0; onTriggered: ft.toggleColumn(7) }
+        MenuItem { text: qsTr("Method"); checkable: true; checked: ft.extraColumns.indexOf(6) >= 0; onTriggered: ft.toggleColumn(6) }
+        MenuItem { text: qsTr("Attributes"); checkable: true; checked: ft.extraColumns.indexOf(7) >= 0; onTriggered: ft.toggleColumn(7) }
     }
 
     Timer { id: typeTimer; interval: 900; onTriggered: ft.typed = "" }

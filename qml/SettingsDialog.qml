@@ -7,7 +7,7 @@ DialogWindow {
     property var backendRef
     property var s: ({})
     property var formats: []
-    title: "Settings"
+    title: qsTr("Settings")
     width: 520
     height: 420
 
@@ -30,9 +30,9 @@ DialogWindow {
     TabBar {
         id: tabs
         Layout.fillWidth: true
-        TabButton { text: "Compression" }
-        TabButton { text: "Paths" }
-        TabButton { text: "File list" }
+        TabButton { text: qsTr("Compression") }
+        TabButton { text: qsTr("Paths") }
+        TabButton { text: qsTr("File list") }
     }
     StackLayout {
         currentIndex: tabs.currentIndex
@@ -40,28 +40,28 @@ DialogWindow {
         Layout.fillHeight: true
         GridLayout {
             columns: 2
-            Label { text: "Default archive &format" }
+            Label { text: qsTr("Default archive &format") }
             ComboBox { id: fmt; model: dlg.formats; textRole: "label"; Layout.fillWidth: true }
-            Label { text: "Default &compression" }
+            Label { text: qsTr("Default &compression") }
             ComboBox { id: level; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"]; Layout.fillWidth: true }
             Item { Layout.fillHeight: true }
         }
         ColumnLayout {
-            CheckBox { id: sub; text: "Extract to a &subfolder named after the archive" }
-            CheckBox { id: openAfter; text: "&Open the destination folder after extraction" }
+            CheckBox { id: sub; text: qsTr("Extract to a &subfolder named after the archive") }
+            CheckBox { id: openAfter; text: qsTr("&Open the destination folder after extraction") }
             Item { Layout.fillHeight: true }
         }
         ColumnLayout {
-            CheckBox { id: hidden; text: "Show &hidden files" }
-            CheckBox { id: flat; text: "&Flat folders view inside archives" }
-            CheckBox { id: confirmDel; text: "&Confirm before moving files to the trash" }
+            CheckBox { id: hidden; text: qsTr("Show &hidden files") }
+            CheckBox { id: flat; text: qsTr("&Flat folders view inside archives") }
+            CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
             Item { Layout.fillHeight: true }
         }
     }
 
     buttons: [
         Button {
-            text: "OK"
+            text: qsTr("OK")
             highlighted: true
             onClicked: {
                 dlg.backendRef.saveSettings(JSON.stringify({
@@ -72,6 +72,6 @@ DialogWindow {
                 dlg.accept()
             }
         },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 }

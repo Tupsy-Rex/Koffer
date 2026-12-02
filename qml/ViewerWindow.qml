@@ -31,9 +31,9 @@ ApplicationWindow {
     header: ToolBar {
         RowLayout {
             anchors.fill: parent
-            Label { text: "View as"; leftPadding: 6 }
+            Label { text: qsTr("View as"); leftPadding: 6 }
             ComboBox { id: mode; model: ["Automatic", "Text", "Hex", "Image"]; onActivated: win.load() }
-            ToolButton { text: "Open with default application"; icon.name: "document-open"; onClicked: Qt.openUrlExternally("file://" + win.path) }
+            ToolButton { text: qsTr("Open with default application"); icon.name: "document-open"; onClicked: Qt.openUrlExternally("file://" + win.path) }
             Item { Layout.fillWidth: true }
             Label {
                 rightPadding: 8

@@ -9,6 +9,9 @@
 #include <QMimeDatabase>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QLocale>
+#include <QStandardPaths>
+#include <QTranslator>
 
 int32_t qrar_run(bool headless)
 {
@@ -21,6 +24,20 @@ int32_t qrar_run(bool headless)
     QApplication::setDesktopFileName(QStringLiteral("org.qrar.QRAR"));
     QApplication app(argc, argv);
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("package-x-generic")));
+    // Translations: qrar_<locale>.qm from QRAR_TRANSLATIONS, the user's data dir, or the install prefix.
+    auto *translator = new QTranslator(&app);
+    QStringList dirs;
+    if (!qEnvironmentVariableIsEmpty("QRAR_TRANSLATIONS"))
+        dirs << qEnvironmentVariable("QRAR_TRANSLATIONS");
+    dirs << QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/qrar/translations")
+         << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/qrar/translations")
+         << QStringLiteral("/usr/share/qrar/translations");
+    for (const QString &dir : dirs) {
+        if (translator->load(QLocale(), QStringLiteral("qrar"), QStringLiteral("_"), dir)) {
+            QCoreApplication::installTranslator(translator);
+            break;
+        }
+    }
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
     QQmlApplicationEngine engine;

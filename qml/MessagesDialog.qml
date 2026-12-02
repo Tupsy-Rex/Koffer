@@ -73,11 +73,11 @@ DialogWindow {
 
     buttons: [
         Button {
-            text: "&Copy"
+            text: qsTr("&Copy")
             visible: dlg.lines.length > 0
             onClicked: { copier.text = dlg.summary + "\n" + dlg.lines.join("\n"); copier.selectAll(); copier.copy() }
         },
-        Button { text: "Close"; highlighted: true; onClicked: dlg.close() }
+        Button { text: qsTr("Close"); highlighted: true; onClicked: dlg.close() }
     ]
     TextEdit { id: copier; visible: false }
 }

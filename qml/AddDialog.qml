@@ -19,7 +19,7 @@ DialogWindow {
     property string formatId: "7z"
     readonly property bool fixedArchive: d.intoArchive === true || d.existing === true
 
-    title: "Archive name and parameters"
+    title: qsTr("Archive name and parameters")
     width: 620
     height: 500
 
@@ -78,9 +78,9 @@ DialogWindow {
     TabBar {
         id: tabs
         Layout.fillWidth: true
-        TabButton { text: "General" }
-        TabButton { text: "Advanced" }
-        TabButton { text: "Files" }
+        TabButton { text: qsTr("General") }
+        TabButton { text: qsTr("Advanced") }
+        TabButton { text: qsTr("Files") }
     }
 
     StackLayout {
@@ -95,7 +95,7 @@ DialogWindow {
             RowLayout {
                 Layout.fillWidth: true
                 TextField { id: archiveName; Layout.fillWidth: true; readOnly: dlg.d.intoArchive === true }
-                Button { text: "B&rowse..."; enabled: !dlg.d.intoArchive; onClicked: saveAs.open() }
+                Button { text: qsTr("B&rowse..."); enabled: !dlg.d.intoArchive; onClicked: saveAs.open() }
             }
             Label {
                 visible: !!dlg.d.prefix
@@ -109,7 +109,7 @@ DialogWindow {
                     Layout.alignment: Qt.AlignTop
                     Layout.fillWidth: true
                     GroupBox {
-                        title: "Archive format"
+                        title: qsTr("Archive format")
                         Layout.fillWidth: true
                         enabled: !dlg.fixedArchive
                         GridLayout {
@@ -123,7 +123,7 @@ DialogWindow {
                                     enabled: modelData.available
                                     onClicked: dlg.setFormat(modelData.id)
                                     ToolTip.visible: hovered && !modelData.available
-                                    ToolTip.text: "Install the 'rar' command line tool to create RAR archives"
+                                    ToolTip.text: qsTr("Install the 'rar' command line tool to create RAR archives")
                                 }
                             }
                         }
@@ -131,16 +131,16 @@ DialogWindow {
                     GridLayout {
                         columns: 2
                         Layout.fillWidth: true
-                        Label { text: "Compression &method" }
+                        Label { text: qsTr("Compression &method") }
                         ComboBox { id: method; Layout.fillWidth: true; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"] }
-                        Label { text: "&Dictionary size" }
+                        Label { text: qsTr("&Dictionary size") }
                         ComboBox {
                             id: dict
                             Layout.fillWidth: true
                             enabled: dlg.fmt.dict
                             model: ["Default", "256 KB", "1 MB", "4 MB", "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1024 MB"]
                         }
-                        Label { text: "Split to &volumes, size" }
+                        Label { text: qsTr("Split to &volumes, size") }
                         ComboBox {
                             id: volume
                             Layout.fillWidth: true
@@ -148,7 +148,7 @@ DialogWindow {
                             enabled: dlg.fmt.volumes
                             model: ["", "1,457,664 - 3.5\"", "98,078k - ZIP-100", "650M - CD", "700M - CD", "4092M - FAT32", "4481M - DVD+R", "8128M - DVD+R DL", "23841M - BD-R"]
                         }
-                        Label { text: "&Update mode" }
+                        Label { text: qsTr("&Update mode") }
                         ComboBox {
                             id: update
                             Layout.fillWidth: true
@@ -157,21 +157,21 @@ DialogWindow {
                     }
                 }
                 GroupBox {
-                    title: "Archiving options"
+                    title: qsTr("Archiving options")
                     Layout.alignment: Qt.AlignTop
                     ColumnLayout {
-                        CheckBox { id: delAfter; text: "D&elete files after archiving" }
-                        CheckBox { id: solid; text: "Create so&lid archive"; enabled: dlg.fmt.solid }
-                        CheckBox { id: recovery; text: "Add re&covery record"; enabled: dlg.fmt.recovery }
-                        CheckBox { id: testAfter; text: "&Test archived files" }
-                        CheckBox { id: lock; text: "Loc&k archive"; enabled: dlg.fmt.lock }
+                        CheckBox { id: delAfter; text: qsTr("D&elete files after archiving") }
+                        CheckBox { id: solid; text: qsTr("Create so&lid archive"); enabled: dlg.fmt.solid }
+                        CheckBox { id: recovery; text: qsTr("Add re&covery record"); enabled: dlg.fmt.recovery }
+                        CheckBox { id: testAfter; text: qsTr("&Test archived files") }
+                        CheckBox { id: lock; text: qsTr("Loc&k archive"); enabled: dlg.fmt.lock }
                     }
                 }
             }
             Item { Layout.fillHeight: true }
             RowLayout {
                 Button {
-                    text: "Set &password..."
+                    text: qsTr("Set &password...")
                     icon.name: dlg.password.length ? "document-encrypt" : "document-decrypt"
                     enabled: dlg.fmt.password
                     onClicked: pwDialog.ask(dlg.password, dlg.encryptNames, dlg.zipLegacy, dlg.fmt.encryptNames, dlg.formatId === "zip")
@@ -187,19 +187,19 @@ DialogWindow {
         ColumnLayout {
             spacing: 8
             GroupBox {
-                title: "System"
+                title: qsTr("System")
                 Layout.fillWidth: true
                 ColumnLayout {
-                    CheckBox { id: background; text: "&Background archiving (lower priority)" }
+                    CheckBox { id: background; text: qsTr("&Background archiving (lower priority)") }
                 }
             }
             GroupBox {
-                title: "Default settings"
+                title: qsTr("Default settings")
                 Layout.fillWidth: true
                 ColumnLayout {
-                    Label { text: "Use the current archive format and compression method for new archives."; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Label { text: qsTr("Use the current archive format and compression method for new archives."); wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Button {
-                        text: "&Save as default"
+                        text: qsTr("&Save as default")
                         onClicked: dlg.backendRef.saveSettings(JSON.stringify({ defaultFormat: dlg.formatId, defaultLevel: method.currentIndex }))
                     }
                 }
@@ -217,17 +217,17 @@ DialogWindow {
                 TextArea { id: filesArea; font.family: "monospace"; wrapMode: Text.NoWrap }
             }
             RowLayout {
-                Button { text: "&Append files..."; onClicked: appendFiles.open() }
-                Button { text: "Append &folder..."; onClicked: appendFolder.open() }
+                Button { text: qsTr("&Append files..."); onClicked: appendFiles.open() }
+                Button { text: qsTr("Append &folder..."); onClicked: appendFolder.open() }
             }
-            Label { text: "Files to e&xclude (masks separated by ;)" }
-            TextField { id: excludes; Layout.fillWidth: true; placeholderText: "*.tmp; *.bak; .git" }
+            Label { text: qsTr("Files to e&xclude (masks separated by ;)") }
+            TextField { id: excludes; Layout.fillWidth: true; placeholderText: qsTr("*.tmp; *.bak; .git") }
         }
     }
 
     buttons: [
         Button {
-            text: "OK"
+            text: qsTr("OK")
             highlighted: true
             onClicked: {
                 var s = dlg.spec()
@@ -237,7 +237,7 @@ DialogWindow {
                 if (background.checked) dlg.backendRef.setBackground(true)
             }
         },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 
     function relative(path) {
@@ -260,7 +260,7 @@ DialogWindow {
 
     FileDialog {
         id: appendFiles
-        title: "Select files to add"
+        title: qsTr("Select files to add")
         fileMode: FileDialog.OpenFiles
         currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
         onAccepted: {
@@ -271,13 +271,13 @@ DialogWindow {
     }
     FolderDialog {
         id: appendFolder
-        title: "Select a folder to add"
+        title: qsTr("Select a folder to add")
         currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
         onAccepted: dlg.appendPaths([selectedFolder.toString()])
     }
     FileDialog {
         id: saveAs
-        title: "Archive name"
+        title: qsTr("Archive name")
         fileMode: FileDialog.SaveFile
         currentFolder: dlg.d.baseDir ? "file://" + dlg.d.baseDir : ""
         options: FileDialog.DontConfirmOverwrite

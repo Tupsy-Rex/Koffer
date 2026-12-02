@@ -9,7 +9,7 @@ DialogWindow {
     property var backendRef
     property var info: ({})
     property bool answered: false
-    title: "Confirm file replace"
+    title: qsTr("Confirm file replace")
     width: 520
 
     function ask(i) {
@@ -31,13 +31,13 @@ DialogWindow {
         wrapMode: Text.Wrap
         text: "The following file already exists:\n" + (dlg.info.path || "")
     }
-    Label { text: "Would you like to replace the existing file"; Layout.topMargin: 6 }
+    Label { text: qsTr("Would you like to replace the existing file"); Layout.topMargin: 6 }
     RowLayout {
         spacing: 10
         Kirigami.Icon { source: "text-x-generic"; implicitWidth: 32; implicitHeight: 32 }
         Label { text: (dlg.info.existingSize || "") + "\nmodified on " + (dlg.info.existingTime || "") }
     }
-    Label { text: "with this one?" }
+    Label { text: qsTr("with this one?") }
     RowLayout {
         spacing: 10
         Kirigami.Icon { source: "text-x-generic"; implicitWidth: 32; implicitHeight: 32 }
@@ -47,16 +47,16 @@ DialogWindow {
         id: renameRow
         visible: false
         Layout.fillWidth: true
-        Label { text: "Rename to:" }
+        Label { text: qsTr("Rename to:") }
         TextField { id: newName; Layout.fillWidth: true; onAccepted: dlg.answer("rename", text) }
-        Button { text: "OK"; onClicked: dlg.answer("rename", newName.text) }
+        Button { text: qsTr("OK"); onClicked: dlg.answer("rename", newName.text) }
     }
 
     buttons: [
-        Button { id: yes; text: "&Yes"; highlighted: true; onClicked: dlg.answer("yes") },
-        Button { text: "Yes to &All"; onClicked: dlg.answer("yesall") },
+        Button { id: yes; text: qsTr("&Yes"); highlighted: true; onClicked: dlg.answer("yes") },
+        Button { text: qsTr("Yes to &All"); onClicked: dlg.answer("yesall") },
         Button {
-            text: "&Rename"
+            text: qsTr("&Rename")
             onClicked: {
                 renameRow.visible = true
                 var n = dlg.info.name || ""
@@ -66,8 +66,8 @@ DialogWindow {
                 newName.selectAll()
             }
         },
-        Button { text: "&No"; onClicked: dlg.answer("no") },
-        Button { text: "N&o to All"; onClicked: dlg.answer("noall") },
-        Button { text: "Cancel"; onClicked: dlg.answer("cancel") }
+        Button { text: qsTr("&No"); onClicked: dlg.answer("no") },
+        Button { text: qsTr("N&o to All"); onClicked: dlg.answer("noall") },
+        Button { text: qsTr("Cancel"); onClicked: dlg.answer("cancel") }
     ]
 }

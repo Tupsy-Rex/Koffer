@@ -10,7 +10,7 @@ DialogWindow {
     property string archive: ""
     property bool wrong: false
     property bool answered: false
-    title: "Enter password"
+    title: qsTr("Enter password")
     width: 420
 
     function ask(a, w) {
@@ -36,19 +36,19 @@ DialogWindow {
             Layout.fillWidth: true
             Label {
                 visible: dlg.wrong
-                text: "Wrong password. Please try again."
+                text: qsTr("Wrong password. Please try again.")
                 color: Kirigami.Theme.negativeTextColor
                 font.bold: true
             }
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Enter password for the encrypted archive\n" + dlg.archive }
             TextField { id: pw; Layout.fillWidth: true; echoMode: show.checked ? TextInput.Normal : TextInput.Password; onAccepted: dlg.submit() }
-            CheckBox { id: show; text: "&Show password" }
-            CheckBox { id: useForAll; text: "&Use for all archives" }
+            CheckBox { id: show; text: qsTr("&Show password") }
+            CheckBox { id: useForAll; text: qsTr("&Use for all archives") }
         }
     }
 
     buttons: [
-        Button { text: "OK"; highlighted: true; onClicked: dlg.submit() },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("OK"); highlighted: true; onClicked: dlg.submit() },
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 }

@@ -14,7 +14,7 @@ DialogWindow {
     signal extractArchive(string path)
     signal createArchive(var paths, string archive)
 
-    title: "Wizard"
+    title: qsTr("Wizard")
     width: 500
     height: 340
 
@@ -34,11 +34,11 @@ DialogWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             ColumnLayout {
-                Label { text: "What would you like to do?"; font.bold: true }
+                Label { text: qsTr("What would you like to do?"); font.bold: true }
                 ButtonGroup { id: g }
-                RadioButton { text: "&Unpack an archive"; ButtonGroup.group: g; checked: dlg.choice === 0; onClicked: dlg.choice = 0 }
-                RadioButton { text: "&Create a new archive"; ButtonGroup.group: g; checked: dlg.choice === 1; onClicked: dlg.choice = 1 }
-                RadioButton { text: "&Add files to an existing archive"; ButtonGroup.group: g; checked: dlg.choice === 2; onClicked: dlg.choice = 2 }
+                RadioButton { text: qsTr("&Unpack an archive"); ButtonGroup.group: g; checked: dlg.choice === 0; onClicked: dlg.choice = 0 }
+                RadioButton { text: qsTr("&Create a new archive"); ButtonGroup.group: g; checked: dlg.choice === 1; onClicked: dlg.choice = 1 }
+                RadioButton { text: qsTr("&Add files to an existing archive"); ButtonGroup.group: g; checked: dlg.choice === 2; onClicked: dlg.choice = 2 }
                 Item { Layout.fillHeight: true }
             }
             ColumnLayout {
@@ -55,7 +55,7 @@ DialogWindow {
     }
 
     buttons: [
-        Button { text: "< &Back"; enabled: dlg.step > 0; onClicked: { dlg.step = 0; dlg.archive = "" } },
+        Button { text: qsTr("< &Back"); enabled: dlg.step > 0; onClicked: { dlg.step = 0; dlg.archive = "" } },
         Button {
             text: dlg.step === 0 ? "&Next >" : "&Choose..."
             highlighted: true
@@ -65,12 +65,12 @@ DialogWindow {
                 else archivePicker.open()
             }
         },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 
     FileDialog {
         id: archivePicker
-        title: "Select archive"
+        title: qsTr("Select archive")
         nameFilters: ["Archives (*.7z *.zip *.rar *.tar *.gz *.tgz *.bz2 *.xz *.zst *.cab *.iso *.jar)", "All files (*)"]
         onAccepted: {
             var p = JSON.parse(dlg.backendRef.urlPaths(JSON.stringify([selectedFile.toString()])))[0]
@@ -80,7 +80,7 @@ DialogWindow {
     }
     FileDialog {
         id: filesPicker
-        title: "Select files"
+        title: qsTr("Select files")
         fileMode: FileDialog.OpenFiles
         onAccepted: {
             var u = []

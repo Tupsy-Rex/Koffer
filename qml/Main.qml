@@ -162,36 +162,36 @@ ApplicationWindow {
 
     // ---------- actions ----------
 
-    Action { id: actAdd; text: "&Add"; icon.name: "archive-insert"; shortcut: "Alt+A"; onTriggered: root.doAdd() }
-    Action { id: actExtract; text: "&Extract To"; icon.name: "archive-extract"; shortcut: "Alt+E"; onTriggered: root.doExtract(true) }
-    Action { id: actExtractNow; text: "Extract &without confirmation"; icon.name: "archive-extract"; shortcut: "Alt+W"; onTriggered: root.doExtract(false) }
-    Action { id: actTest; text: "&Test"; icon.name: "checkmark"; shortcut: "Alt+T"; onTriggered: backend.startTest(root.sel()) }
-    Action { id: actView; text: "&View"; icon.name: "document-preview"; shortcut: "Alt+V"; onTriggered: root.doView() }
-    Action { id: actDelete; text: "&Delete"; icon.name: "edit-delete"; shortcut: "Del"; onTriggered: root.doDelete() }
-    Action { id: actRename; text: "&Rename"; icon.name: "edit-rename"; shortcut: "F2"; onTriggered: table.startRename() }
-    Action { id: actFind; text: "&Find"; icon.name: "edit-find"; shortcut: "F3"; onTriggered: findDialog.open() }
-    Action { id: actWizard; text: "&Wizard"; icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: wizard.start() }
-    Action { id: actInfo; text: "&Info"; icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
-    Action { id: actRepair; text: "&Repair"; icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
-    Action { id: actUp; text: "Up one level"; icon.name: "go-up"; shortcut: "Alt+Up"; onTriggered: backend.goUp() }
-    Action { id: actRefresh; text: "&Refresh"; icon.name: "view-refresh"; shortcut: "F5"; onTriggered: backend.refresh() }
-    Action { id: actOpen; text: "&Open archive..."; icon.name: "document-open"; shortcut: "Ctrl+O"; onTriggered: openArchivePicker.open() }
-    Action { id: actPassword; text: "Set default &password..."; icon.name: "document-encrypt"; shortcut: "Ctrl+P"; onTriggered: defaultPassword.ask() }
-    Action { id: actCopy; text: "&Copy files to clipboard"; icon.name: "edit-copy"; shortcut: "Ctrl+C"; onTriggered: backend.copyFiles(root.sel()) }
-    Action { id: actCopyNames; text: "Copy full &names to clipboard"; shortcut: "Ctrl+Shift+C"; onTriggered: backend.copyNames(root.sel()) }
-    Action { id: actPaste; text: "&Paste files from clipboard"; icon.name: "edit-paste"; shortcut: "Ctrl+V"; onTriggered: root.addExternal(root.parseOr(backend.pastePaths(), [])) }
-    Action { id: actSelectAll; text: "Select &all"; icon.name: "edit-select-all"; shortcut: "Ctrl+A"; onTriggered: table.selectAll() }
-    Action { id: actNewFolder; text: "Create a new &folder"; icon.name: "folder-new"; shortcut: "F7"; enabled: !backend.inArchive; onTriggered: textPrompt.ask("Create a new folder", "Folder name:", "New folder", function (n) { backend.makeDir(backend.location, n) }) }
-    Action { id: actQuit; text: "E&xit"; icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
-    Action { id: actSettings; text: "&Settings..."; icon.name: "configure"; shortcut: "Ctrl+S"; onTriggered: settingsDialog.openSettings() }
-    Action { id: actAddFav; text: "&Add to favorites..."; icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
-    Action { id: actBenchmark; text: "&Benchmark"; icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
+    Action { id: actAdd; text: qsTr("&Add"); icon.name: "archive-insert"; shortcut: "Alt+A"; onTriggered: root.doAdd() }
+    Action { id: actExtract; text: qsTr("&Extract To"); icon.name: "archive-extract"; shortcut: "Alt+E"; onTriggered: root.doExtract(true) }
+    Action { id: actExtractNow; text: qsTr("Extract &without confirmation"); icon.name: "archive-extract"; shortcut: "Alt+W"; onTriggered: root.doExtract(false) }
+    Action { id: actTest; text: qsTr("&Test"); icon.name: "checkmark"; shortcut: "Alt+T"; onTriggered: backend.startTest(root.sel()) }
+    Action { id: actView; text: qsTr("&View"); icon.name: "document-preview"; shortcut: "Alt+V"; onTriggered: root.doView() }
+    Action { id: actDelete; text: qsTr("&Delete"); icon.name: "edit-delete"; shortcut: "Del"; onTriggered: root.doDelete() }
+    Action { id: actRename; text: qsTr("&Rename"); icon.name: "edit-rename"; shortcut: "F2"; onTriggered: table.startRename() }
+    Action { id: actFind; text: qsTr("&Find"); icon.name: "edit-find"; shortcut: "F3"; onTriggered: findDialog.open() }
+    Action { id: actWizard; text: qsTr("&Wizard"); icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: wizard.start() }
+    Action { id: actInfo; text: qsTr("&Info"); icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
+    Action { id: actRepair; text: qsTr("&Repair"); icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
+    Action { id: actUp; text: qsTr("Up one level"); icon.name: "go-up"; shortcut: "Alt+Up"; onTriggered: backend.goUp() }
+    Action { id: actRefresh; text: qsTr("&Refresh"); icon.name: "view-refresh"; shortcut: "F5"; onTriggered: backend.refresh() }
+    Action { id: actOpen; text: qsTr("&Open archive..."); icon.name: "document-open"; shortcut: "Ctrl+O"; onTriggered: openArchivePicker.open() }
+    Action { id: actPassword; text: qsTr("Set default &password..."); icon.name: "document-encrypt"; shortcut: "Ctrl+P"; onTriggered: defaultPassword.ask() }
+    Action { id: actCopy; text: qsTr("&Copy files to clipboard"); icon.name: "edit-copy"; shortcut: "Ctrl+C"; onTriggered: backend.copyFiles(root.sel()) }
+    Action { id: actCopyNames; text: qsTr("Copy full &names to clipboard"); shortcut: "Ctrl+Shift+C"; onTriggered: backend.copyNames(root.sel()) }
+    Action { id: actPaste; text: qsTr("&Paste files from clipboard"); icon.name: "edit-paste"; shortcut: "Ctrl+V"; onTriggered: root.addExternal(root.parseOr(backend.pastePaths(), [])) }
+    Action { id: actSelectAll; text: qsTr("Select &all"); icon.name: "edit-select-all"; shortcut: "Ctrl+A"; onTriggered: table.selectAll() }
+    Action { id: actNewFolder; text: qsTr("Create a new &folder"); icon.name: "folder-new"; shortcut: "F7"; enabled: !backend.inArchive; onTriggered: textPrompt.ask("Create a new folder", "Folder name:", "New folder", function (n) { backend.makeDir(backend.location, n) }) }
+    Action { id: actQuit; text: qsTr("E&xit"); icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
+    Action { id: actSettings; text: qsTr("&Settings..."); icon.name: "configure"; shortcut: "Ctrl+S"; onTriggered: settingsDialog.openSettings() }
+    Action { id: actAddFav; text: qsTr("&Add to favorites..."); icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
+    Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
     // ---------- menus ----------
 
     menuBar: MenuBar {
         Menu {
-            title: "&File"
+            title: qsTr("&File")
             MenuItem { action: actOpen }
             MenuItem { action: actPassword }
             MenuSeparator {}
@@ -200,40 +200,40 @@ ApplicationWindow {
             MenuItem { action: actCopyNames }
             MenuSeparator {}
             MenuItem { action: actSelectAll }
-            MenuItem { text: "Select group\tGray +"; onTriggered: root.selectGroup("select") }
-            MenuItem { text: "Deselect group\tGray -"; onTriggered: root.selectGroup("deselect") }
-            MenuItem { text: "Invert selection\tGray *"; onTriggered: root.selectGroup("invert") }
+            MenuItem { text: qsTr("Select group\tGray +"); onTriggered: root.selectGroup("select") }
+            MenuItem { text: qsTr("Deselect group\tGray -"); onTriggered: root.selectGroup("deselect") }
+            MenuItem { text: qsTr("Invert selection\tGray *"); onTriggered: root.selectGroup("invert") }
             MenuSeparator {}
             MenuItem { action: actNewFolder }
             MenuSeparator {}
             MenuItem { action: actQuit }
         }
         Menu {
-            title: "&Commands"
-            MenuItem { action: actAdd; text: "Add files to archive" }
-            MenuItem { action: actExtract; text: "Extract to the specified folder" }
-            MenuItem { action: actTest; text: "Test archived files" }
-            MenuItem { action: actView; text: "View file" }
-            MenuItem { action: actDelete; text: "Delete files" }
-            MenuItem { action: actRename; text: "Rename file" }
+            title: qsTr("&Commands")
+            MenuItem { action: actAdd; text: qsTr("Add files to archive") }
+            MenuItem { action: actExtract; text: qsTr("Extract to the specified folder") }
+            MenuItem { action: actTest; text: qsTr("Test archived files") }
+            MenuItem { action: actView; text: qsTr("View file") }
+            MenuItem { action: actDelete; text: qsTr("Delete files") }
+            MenuItem { action: actRename; text: qsTr("Rename file") }
             MenuSeparator {}
             MenuItem { action: actExtractNow }
-            MenuItem { action: actInfo; text: "Show information" }
+            MenuItem { action: actInfo; text: qsTr("Show information") }
         }
         Menu {
-            title: "Tool&s"
+            title: qsTr("Tool&s")
             MenuItem { action: actWizard }
-            MenuItem { action: actFind; text: "Find files" }
-            MenuItem { action: actRepair; text: "Repair archive" }
+            MenuItem { action: actFind; text: qsTr("Find files") }
+            MenuItem { action: actRepair; text: qsTr("Repair archive") }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
         Menu {
             id: favMenu
-            title: "Fav&orites"
+            title: qsTr("Fav&orites")
             onAboutToShow: root.refreshFavorites()
             MenuItem { action: actAddFav }
-            MenuItem { text: "&Organize favorites..."; onTriggered: favoritesDialog.openList() }
+            MenuItem { text: qsTr("&Organize favorites..."); onTriggered: favoritesDialog.openList() }
             MenuSeparator {}
             Instantiator {
                 model: root.favorites
@@ -248,18 +248,18 @@ ApplicationWindow {
             }
         }
         Menu {
-            title: "O&ptions"
+            title: qsTr("O&ptions")
             MenuItem { action: actSettings }
             MenuSeparator {}
-            MenuItem { text: "Show &hidden files"; checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
-            MenuItem { text: "&Flat folders view"; checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
+            MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+            MenuItem { text: qsTr("&Flat folders view"); checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
             MenuSeparator {}
             MenuItem { action: actRefresh }
         }
         Menu {
-            title: "&Help"
-            MenuItem { text: "&Keyboard shortcuts"; icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
-            MenuItem { text: "&About QRAR"; icon.name: "help-about"; onTriggered: messages.showText("About QRAR", "QRAR 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+            title: qsTr("&Help")
+            MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
+            MenuItem { text: qsTr("&About QRAR"); icon.name: "help-about"; onTriggered: messages.showText("About QRAR", "QRAR 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
         }
     }
 
@@ -300,7 +300,7 @@ ApplicationWindow {
                 display: AbstractButton.IconOnly
                 focusPolicy: Qt.NoFocus
                 ToolTip.visible: hovered
-                ToolTip.text: "Up one level (Backspace)"
+                ToolTip.text: qsTr("Up one level (Backspace)")
             }
             Kirigami.Icon {
                 source: backend.inArchive ? "package-x-generic" : "folder"
@@ -411,20 +411,20 @@ ApplicationWindow {
 
     Menu {
         id: contextMenu
-        MenuItem { action: actView; text: "View file" }
+        MenuItem { action: actView; text: qsTr("View file") }
         MenuItem { action: actDelete; text: backend.inArchive ? "Delete files" : "Move to trash" }
-        MenuItem { action: actRename; text: "Rename" }
+        MenuItem { action: actRename; text: qsTr("Rename") }
         MenuSeparator {}
-        MenuItem { action: actAdd; text: "Add files to archive..." }
-        MenuItem { action: actExtract; text: "Extract to the specified folder..." }
+        MenuItem { action: actAdd; text: qsTr("Add files to archive...") }
+        MenuItem { action: actExtract; text: qsTr("Extract to the specified folder...") }
         MenuItem { action: actExtractNow }
-        MenuItem { action: actTest; text: "Test archived files" }
+        MenuItem { action: actTest; text: qsTr("Test archived files") }
         MenuSeparator {}
         MenuItem { action: actCopy }
         MenuItem { action: actCopyNames }
         MenuItem { action: actNewFolder }
         MenuSeparator {}
-        MenuItem { action: actInfo; text: "Show information" }
+        MenuItem { action: actInfo; text: qsTr("Show information") }
         MenuItem { action: actSelectAll }
     }
 
@@ -432,13 +432,13 @@ ApplicationWindow {
 
     FileDialog {
         id: openArchivePicker
-        title: "Open archive"
+        title: qsTr("Open archive")
         nameFilters: ["Archives (*.7z *.zip *.rar *.tar *.gz *.tgz *.bz2 *.tbz2 *.xz *.txz *.zst *.tzst *.cab *.iso *.jar *.wim *.cpio *.arj *.lzh *.001)", "All files (*)"]
         onAccepted: backend.navigate(selectedFile.toString())
     }
     FileDialog {
         id: addFilesPicker
-        title: "Select files to add"
+        title: qsTr("Select files to add")
         fileMode: FileDialog.OpenFiles
         currentFolder: "file://" + root.parseOr(backend.settings(), {}).lastDir
         onAccepted: {
@@ -498,7 +498,7 @@ ApplicationWindow {
     DialogWindow {
         id: confirm
         transientParent: root.ownerWindow
-        title: "QRAR"
+        title: qsTr("QRAR")
         width: 420
         property var onYes: null
         property var onNo: null
@@ -516,15 +516,15 @@ ApplicationWindow {
             Label { id: msg; Layout.fillWidth: true; wrapMode: Text.Wrap }
         }
         buttons: [
-            Button { text: "&Yes"; highlighted: true; onClicked: { var f = confirm.onYes; confirm.accept(); if (f) f() } },
-            Button { text: "&No"; onClicked: confirm.close() }
+            Button { text: qsTr("&Yes"); highlighted: true; onClicked: { var f = confirm.onYes; confirm.accept(); if (f) f() } },
+            Button { text: qsTr("&No"); onClicked: confirm.close() }
         ]
     }
 
     DialogWindow {
         id: tempPrompt
         transientParent: root.ownerWindow
-        title: "File modified"
+        title: qsTr("File modified")
         width: 440
         property var info: ({})
         function ask(i) {
@@ -537,8 +537,8 @@ ApplicationWindow {
             text: "\"" + tempPrompt.info.name + "\" was modified.\nDo you want to update it in the archive " + tempPrompt.info.archive + "?"
         }
         buttons: [
-            Button { text: "&Update"; highlighted: true; onClicked: { tempPrompt.accept(); backend.updateTemp(JSON.stringify(tempPrompt.info)) } },
-            Button { text: "&No"; onClicked: tempPrompt.close() }
+            Button { text: qsTr("&Update"); highlighted: true; onClicked: { tempPrompt.accept(); backend.updateTemp(JSON.stringify(tempPrompt.info)) } },
+            Button { text: qsTr("&No"); onClicked: tempPrompt.close() }
         ]
     }
 

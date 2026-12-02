@@ -49,9 +49,9 @@ DialogWindow {
         visible: dlg.adding
         columns: 2
         Layout.fillWidth: true
-        Label { text: "&Name" }
+        Label { text: qsTr("&Name") }
         TextField { id: name; Layout.fillWidth: true }
-        Label { text: "Path" }
+        Label { text: qsTr("Path") }
         TextField { id: path; Layout.fillWidth: true }
     }
 
@@ -81,10 +81,10 @@ DialogWindow {
         }
         ColumnLayout {
             Layout.alignment: Qt.AlignTop
-            Button { text: "Move &up"; onClicked: dlg.move(list.currentIndex, -1) }
-            Button { text: "Move &down"; onClicked: dlg.move(list.currentIndex, 1) }
+            Button { text: qsTr("Move &up"); onClicked: dlg.move(list.currentIndex, -1) }
+            Button { text: qsTr("Move &down"); onClicked: dlg.move(list.currentIndex, 1) }
             Button {
-                text: "&Delete"
+                text: qsTr("&Delete")
                 onClicked: {
                     if (list.currentIndex < 0) return
                     var copy = dlg.favs.slice()
@@ -98,7 +98,7 @@ DialogWindow {
 
     buttons: [
         Button {
-            text: "OK"
+            text: qsTr("OK")
             highlighted: true
             onClicked: {
                 if (dlg.adding && path.text.length) {
@@ -110,6 +110,6 @@ DialogWindow {
                 dlg.accept()
             }
         },
-        Button { text: "Cancel"; visible: dlg.adding; onClicked: dlg.close() }
+        Button { text: qsTr("Cancel"); visible: dlg.adding; onClicked: dlg.close() }
     ]
 }

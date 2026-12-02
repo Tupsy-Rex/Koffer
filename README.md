@@ -39,3 +39,23 @@ Or run from the source tree: `cargo run --release -- [path]`.
 ## Keyboard
 
 Alt+A add · Alt+E extract · Alt+W extract without confirmation · Alt+T test · Alt+V view · Del delete · F2 rename · F3 find · Alt+I info · Alt+R repair · Alt+Z wizard · Backspace up · Insert select and move down · Gray + / − / * select group · Ctrl+P default password · F5 refresh · F7 new folder.
+
+## Translating
+
+UI strings in `qml/` are wrapped in `qsTr()`. `i18n/qrar.ts` is the template. To add a language, for example German:
+
+```sh
+/usr/lib/qt6/bin/lupdate qml -ts i18n/qrar_de.ts   # create or update
+/usr/lib/qt6/bin/linguist i18n/qrar_de.ts          # translate
+./install.sh                                       # compiles and installs the .qm
+```
+
+QRAR picks the translation for the system locale at startup. Messages produced by the Rust core (status bar totals, error texts) are not translatable yet.
+
+## Development
+
+```sh
+cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
+./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
+```
+

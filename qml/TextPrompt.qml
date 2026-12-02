@@ -32,7 +32,7 @@ DialogWindow {
     TextField { id: field; Layout.fillWidth: true; onAccepted: dlg.submit() }
 
     buttons: [
-        Button { text: "OK"; highlighted: true; onClicked: dlg.submit() },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("OK"); highlighted: true; onClicked: dlg.submit() },
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 }

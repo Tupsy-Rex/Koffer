@@ -8,7 +8,7 @@ Window {
     property var backendRef
     property var results: []
     property bool searching: false
-    title: "Find files"
+    title: qsTr("Find files")
     width: 640
     height: 520
     minimumWidth: 420
@@ -46,21 +46,21 @@ Window {
         GridLayout {
             columns: 2
             Layout.fillWidth: true
-            Label { text: "File &names to find" }
+            Label { text: qsTr("File &names to find") }
             ComboBox { id: mask; Layout.fillWidth: true; editable: true; model: ["*", "*.txt", "*.jpg; *.png", "*.pdf"]; onAccepted: win.find() }
-            Label { text: "&String to find" }
-            TextField { id: text; Layout.fillWidth: true; placeholderText: "Text inside files (optional)"; onAccepted: win.find() }
-            Label { text: "Search in" }
+            Label { text: qsTr("&String to find") }
+            TextField { id: text; Layout.fillWidth: true; placeholderText: qsTr("Text inside files (optional)"); onAccepted: win.find() }
+            Label { text: qsTr("Search in") }
             Label { text: win.backendRef.location; elide: Text.ElideMiddle; Layout.fillWidth: true; opacity: 0.8 }
         }
         RowLayout {
-            CheckBox { id: matchCase; text: "&Match case" }
-            CheckBox { id: subfolders; text: "Find in sub&folders"; checked: true }
-            CheckBox { id: inArchives; text: "Find in &archives"; enabled: !win.backendRef.inArchive }
+            CheckBox { id: matchCase; text: qsTr("&Match case") }
+            CheckBox { id: subfolders; text: qsTr("Find in sub&folders"); checked: true }
+            CheckBox { id: inArchives; text: qsTr("Find in &archives"); enabled: !win.backendRef.inArchive }
         }
         RowLayout {
-            Button { text: "&Find"; highlighted: true; icon.name: "edit-find"; enabled: !win.backendRef.busy; onClicked: win.find() }
-            Button { text: "S&top"; enabled: win.searching && win.backendRef.busy; onClicked: win.backendRef.cancelJob() }
+            Button { text: qsTr("&Find"); highlighted: true; icon.name: "edit-find"; enabled: !win.backendRef.busy; onClicked: win.find() }
+            Button { text: qsTr("S&top"); enabled: win.searching && win.backendRef.busy; onClicked: win.backendRef.cancelJob() }
             Label { id: status; Layout.fillWidth: true; elide: Text.ElideRight }
         }
         Frame {
@@ -88,6 +88,6 @@ Window {
                 }
             }
         }
-        Label { text: "Double-click a result to go to it."; opacity: 0.7 }
+        Label { text: qsTr("Double-click a result to go to it."); opacity: 0.7 }
     }
 }

@@ -32,19 +32,19 @@ DialogWindow {
             anchors.fill: parent
             columns: 2
             columnSpacing: 20
-            Label { text: "Type"; visible: dlg.info.kind === "archive" }
+            Label { text: qsTr("Type"); visible: dlg.info.kind === "archive" }
             Label { text: dlg.info.type || ""; visible: dlg.info.kind === "archive" }
-            Label { text: "Method"; visible: !!dlg.info.method }
+            Label { text: qsTr("Method"); visible: !!dlg.info.method }
             Label { text: dlg.info.method || ""; visible: !!dlg.info.method }
-            Label { text: "Folders" }
+            Label { text: qsTr("Folders") }
             Label { text: dlg.info.folders || "0" }
-            Label { text: "Files" }
+            Label { text: qsTr("Files") }
             Label { text: dlg.info.files || "0" }
-            Label { text: "Total size" }
+            Label { text: qsTr("Total size") }
             Label { text: dlg.info.totalSize || "" }
-            Label { text: "Packed size"; visible: dlg.info.kind === "archive" }
+            Label { text: qsTr("Packed size"); visible: dlg.info.kind === "archive" }
             Label { text: dlg.info.packedSize || ""; visible: dlg.info.kind === "archive" }
-            Label { text: "Ratio"; visible: dlg.info.kind === "archive" }
+            Label { text: qsTr("Ratio"); visible: dlg.info.kind === "archive" }
             RowLayout {
                 visible: dlg.info.kind === "archive"
                 ProgressBar { from: 0; to: 100; value: Math.min(100, dlg.info.ratio || 0); Layout.preferredWidth: 160 }
@@ -55,35 +55,35 @@ DialogWindow {
 
     GroupBox {
         Layout.fillWidth: true
-        title: "Properties"
+        title: qsTr("Properties")
         visible: dlg.info.kind === "archive"
         GridLayout {
             anchors.fill: parent
             columns: 2
             columnSpacing: 20
-            Label { text: "Solid" }
+            Label { text: qsTr("Solid") }
             Label { text: dlg.info.solid ? "Yes" : "No" }
-            Label { text: "Volumes" }
+            Label { text: qsTr("Volumes") }
             Label { text: dlg.info.multivolume ? (dlg.info.volumes > 0 ? dlg.info.volumes : "Yes") : "No" }
-            Label { text: "Password protected" }
+            Label { text: qsTr("Password protected") }
             Label { text: dlg.info.headersEncrypted ? "Yes, file names encrypted" : (dlg.info.encryptedFiles ? "Yes" : "No") }
-            Label { text: "Recovery record" }
+            Label { text: qsTr("Recovery record") }
             Label { text: dlg.yn(dlg.info.recovery) }
-            Label { text: "Lock" }
+            Label { text: qsTr("Lock") }
             Label { text: dlg.info.locked ? "Yes" : "No" }
-            Label { text: "Can be modified" }
+            Label { text: qsTr("Can be modified") }
             Label { text: dlg.info.writable ? "Yes" : "No" }
         }
     }
 
-    Label { visible: !!dlg.info.partial; text: "Very large folder: totals are partial."; opacity: 0.7 }
+    Label { visible: !!dlg.info.partial; text: qsTr("Very large folder: totals are partial."); opacity: 0.7 }
 
     GroupBox {
         Layout.fillWidth: true
-        title: "Comment"
+        title: qsTr("Comment")
         visible: !!dlg.info.comment
         Label { width: parent.width; wrapMode: Text.Wrap; text: dlg.info.comment || ""; font.family: "monospace" }
     }
 
-    buttons: [Button { text: "OK"; highlighted: true; onClicked: dlg.close() }]
+    buttons: [Button { text: qsTr("OK"); highlighted: true; onClicked: dlg.close() }]
 }

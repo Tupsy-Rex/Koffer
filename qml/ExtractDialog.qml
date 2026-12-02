@@ -12,7 +12,7 @@ DialogWindow {
     property var browse: ({ path: "", dirs: [] })
     signal startRequested(var names, var opts)
 
-    title: "Extraction path and options"
+    title: qsTr("Extraction path and options")
     width: 720
     height: 520
 
@@ -47,8 +47,8 @@ DialogWindow {
     TabBar {
         id: tabs
         Layout.fillWidth: true
-        TabButton { text: "General" }
-        TabButton { text: "Advanced" }
+        TabButton { text: qsTr("General") }
+        TabButton { text: qsTr("Advanced") }
     }
 
     StackLayout {
@@ -62,7 +62,7 @@ DialogWindow {
                 Layout.preferredWidth: 330
                 Layout.fillHeight: true
                 spacing: 8
-                Label { text: "&Destination path (will be created if it does not exist)" }
+                Label { text: qsTr("&Destination path (will be created if it does not exist)") }
                 ComboBox {
                     id: dest
                     Layout.fillWidth: true
@@ -70,42 +70,42 @@ DialogWindow {
                     onAccepted: dlg.loadDirs(editText)
                 }
                 GroupBox {
-                    title: "Update mode"
+                    title: qsTr("Update mode")
                     Layout.fillWidth: true
                     ColumnLayout {
                         ButtonGroup { id: updGroup }
                         property int currentIndex: 0
                         id: upd
-                        RadioButton { text: "Extract and &replace files"; ButtonGroup.group: updGroup; checked: upd.currentIndex === 0; onClicked: upd.currentIndex = 0 }
-                        RadioButton { text: "Extract and &update files"; ButtonGroup.group: updGroup; checked: upd.currentIndex === 1; onClicked: upd.currentIndex = 1 }
-                        RadioButton { text: "&Fresh existing files only"; ButtonGroup.group: updGroup; checked: upd.currentIndex === 2; onClicked: upd.currentIndex = 2 }
+                        RadioButton { text: qsTr("Extract and &replace files"); ButtonGroup.group: updGroup; checked: upd.currentIndex === 0; onClicked: upd.currentIndex = 0 }
+                        RadioButton { text: qsTr("Extract and &update files"); ButtonGroup.group: updGroup; checked: upd.currentIndex === 1; onClicked: upd.currentIndex = 1 }
+                        RadioButton { text: qsTr("&Fresh existing files only"); ButtonGroup.group: updGroup; checked: upd.currentIndex === 2; onClicked: upd.currentIndex = 2 }
                     }
                 }
                 GroupBox {
-                    title: "Overwrite mode"
+                    title: qsTr("Overwrite mode")
                     Layout.fillWidth: true
                     ColumnLayout {
                         id: ow
                         property int currentIndex: 0
                         ButtonGroup { id: owGroup }
-                        RadioButton { text: "&Ask before overwrite"; ButtonGroup.group: owGroup; checked: ow.currentIndex === 0; onClicked: ow.currentIndex = 0 }
-                        RadioButton { text: "&Overwrite without prompt"; ButtonGroup.group: owGroup; checked: ow.currentIndex === 1; onClicked: ow.currentIndex = 1 }
-                        RadioButton { text: "S&kip existing files"; ButtonGroup.group: owGroup; checked: ow.currentIndex === 2; onClicked: ow.currentIndex = 2 }
-                        RadioButton { text: "Rena&me automatically"; ButtonGroup.group: owGroup; checked: ow.currentIndex === 3; onClicked: ow.currentIndex = 3 }
+                        RadioButton { text: qsTr("&Ask before overwrite"); ButtonGroup.group: owGroup; checked: ow.currentIndex === 0; onClicked: ow.currentIndex = 0 }
+                        RadioButton { text: qsTr("&Overwrite without prompt"); ButtonGroup.group: owGroup; checked: ow.currentIndex === 1; onClicked: ow.currentIndex = 1 }
+                        RadioButton { text: qsTr("S&kip existing files"); ButtonGroup.group: owGroup; checked: ow.currentIndex === 2; onClicked: ow.currentIndex = 2 }
+                        RadioButton { text: qsTr("Rena&me automatically"); ButtonGroup.group: owGroup; checked: ow.currentIndex === 3; onClicked: ow.currentIndex = 3 }
                     }
                 }
                 GroupBox {
-                    title: "Miscellaneous"
+                    title: qsTr("Miscellaneous")
                     Layout.fillWidth: true
                     ColumnLayout {
-                        CheckBox { id: keepBroken; text: "Keep &broken files" }
-                        CheckBox { id: openAfter; text: "Display files in file &manager" }
-                        CheckBox { id: subfolders; text: "Extract archives to &subfolders"; visible: !!dlg.d.multiple }
+                        CheckBox { id: keepBroken; text: qsTr("Keep &broken files") }
+                        CheckBox { id: openAfter; text: qsTr("Display files in file &manager") }
+                        CheckBox { id: subfolders; text: qsTr("Extract archives to &subfolders"); visible: !!dlg.d.multiple }
                     }
                 }
                 Item { Layout.fillHeight: true }
                 Button {
-                    text: "Sa&ve settings"
+                    text: qsTr("Sa&ve settings")
                     onClicked: dlg.backendRef.saveSettings(JSON.stringify({ overwrite: ow.currentIndex, update: upd.currentIndex, keepBroken: keepBroken.checked, openAfterExtract: openAfter.checked, deleteArchive: delArchive.currentIndex }))
                 }
             }
@@ -115,9 +115,9 @@ DialogWindow {
                 spacing: 6
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
-                    Button { text: "&Show"; icon.name: "document-open-folder"; onClicked: Qt.openUrlExternally("file://" + dlg.browse.path) }
+                    Button { text: qsTr("&Show"); icon.name: "document-open-folder"; onClicked: Qt.openUrlExternally("file://" + dlg.browse.path) }
                     Button {
-                        text: "&New folder"
+                        text: qsTr("&New folder")
                         icon.name: "folder-new"
                         onClicked: newFolder.ask("New folder", "Folder name:", "New folder", function (n) {
                             var p = dlg.backendRef.makeDir(dlg.browse.path, n)
@@ -165,29 +165,29 @@ DialogWindow {
         ColumnLayout {
             spacing: 8
             GroupBox {
-                title: "File paths"
+                title: qsTr("File paths")
                 Layout.fillWidth: true
                 enabled: !!dlg.d.inArchive
                 ColumnLayout {
                     id: paths
                     property int currentIndex: 0
                     ButtonGroup { id: pathGroup }
-                    RadioButton { text: "Extract &relative paths"; ButtonGroup.group: pathGroup; checked: paths.currentIndex === 0; onClicked: paths.currentIndex = 0 }
-                    RadioButton { text: "Extract &full paths"; ButtonGroup.group: pathGroup; checked: paths.currentIndex === 1; onClicked: paths.currentIndex = 1 }
-                    RadioButton { text: "Do &not extract paths"; ButtonGroup.group: pathGroup; checked: paths.currentIndex === 2; onClicked: paths.currentIndex = 2 }
+                    RadioButton { text: qsTr("Extract &relative paths"); ButtonGroup.group: pathGroup; checked: paths.currentIndex === 0; onClicked: paths.currentIndex = 0 }
+                    RadioButton { text: qsTr("Extract &full paths"); ButtonGroup.group: pathGroup; checked: paths.currentIndex === 1; onClicked: paths.currentIndex = 1 }
+                    RadioButton { text: qsTr("Do &not extract paths"); ButtonGroup.group: pathGroup; checked: paths.currentIndex === 2; onClicked: paths.currentIndex = 2 }
                 }
             }
             GroupBox {
-                title: "Delete archive"
+                title: qsTr("Delete archive")
                 Layout.fillWidth: true
                 enabled: !dlg.d.inArchive
                 ColumnLayout {
                     id: delArchive
                     property int currentIndex: 0
                     ButtonGroup { id: delGroup }
-                    RadioButton { text: "Ne&ver"; ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 0; onClicked: delArchive.currentIndex = 0 }
-                    RadioButton { text: "Ask for &confirmation"; ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 1; onClicked: delArchive.currentIndex = 1 }
-                    RadioButton { text: "Al&ways (move to trash)"; ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 2; onClicked: delArchive.currentIndex = 2 }
+                    RadioButton { text: qsTr("Ne&ver"); ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 0; onClicked: delArchive.currentIndex = 0 }
+                    RadioButton { text: qsTr("Ask for &confirmation"); ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 1; onClicked: delArchive.currentIndex = 1 }
+                    RadioButton { text: qsTr("Al&ways (move to trash)"); ButtonGroup.group: delGroup; checked: delArchive.currentIndex === 2; onClicked: delArchive.currentIndex = 2 }
                 }
             }
             Item { Layout.fillHeight: true }
@@ -196,7 +196,7 @@ DialogWindow {
 
     buttons: [
         Button {
-            text: "OK"
+            text: qsTr("OK")
             highlighted: true
             enabled: dest.editText.trim().length > 0
             onClicked: {
@@ -205,7 +205,7 @@ DialogWindow {
                 dlg.startRequested(dlg.names, o)
             }
         },
-        Button { text: "Cancel"; onClicked: dlg.close() }
+        Button { text: qsTr("Cancel"); onClicked: dlg.close() }
     ]
 
     TextPrompt { id: newFolder; transientParent: dlg }

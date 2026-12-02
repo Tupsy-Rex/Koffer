@@ -56,14 +56,14 @@ Window {
             columns: 2
             Layout.fillWidth: true
             columnSpacing: 16
-            Label { text: "Elapsed time" }
+            Label { text: qsTr("Elapsed time") }
             Label { text: win.fmt(win.elapsed); Layout.alignment: Qt.AlignRight }
-            Label { text: "Remaining time" }
+            Label { text: qsTr("Remaining time") }
             Label {
                 Layout.alignment: Qt.AlignRight
                 text: win.backendRef.progress > 0 && win.backendRef.progress < 100 ? win.fmt(Math.round(win.elapsed * (100 - win.backendRef.progress) / win.backendRef.progress)) : "--:--:--"
             }
-            Label { text: "Processed" }
+            Label { text: qsTr("Processed") }
             Label { text: win.backendRef.progress + "%"; Layout.alignment: Qt.AlignRight }
         }
         ProgressBar {
@@ -73,7 +73,7 @@ Window {
             value: win.backendRef.progress
             indeterminate: win.backendRef.progress === 0 && win.elapsed > 1
         }
-        Label { visible: win.backendRef.paused; text: "Paused"; font.bold: true; color: "#c27d0e" }
+        Label { visible: win.backendRef.paused; text: qsTr("Paused"); font.bold: true; color: "#c27d0e" }
         RowLayout {
             Layout.alignment: Qt.AlignRight
             Layout.topMargin: 6
@@ -90,7 +90,7 @@ Window {
                 text: win.backendRef.paused ? "&Continue" : "&Pause"
                 onClicked: win.backendRef.setJobPaused(!win.backendRef.paused)
             }
-            Button { text: "Cancel"; onClicked: win.backendRef.cancelJob() }
+            Button { text: qsTr("Cancel"); onClicked: win.backendRef.cancelJob() }
         }
     }
 }
