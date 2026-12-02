@@ -941,7 +941,7 @@ impl qobject::Backend {
                 return {
                     let p2 = path.clone();
                     self.spawn_job("open", "Opening archive".into(), format!("Reading {name}"), move |ctx| {
-                        let tmp = match ops::extract_temp(ctx, &mut arc, &[p2.clone()]) {
+                        let tmp = match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&p2)) {
                             Ok(t) => t,
                             Err(e) => return fail(e),
                         };
@@ -1367,7 +1367,7 @@ impl qobject::Backend {
             if arc.index.is_dir(&path) {
                 return;
             }
-            self.spawn_job("view", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, &[path.clone()]) {
+            self.spawn_job("view", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&path)) {
                 Ok(dir) => Outcome { ok: true, data: json!({"path": dir.join(&path).to_string_lossy(), "name": entry::base(&path)}).to_string(), password: arc.password, ..Default::default() },
                 Err(e) => fail(e),
             });
@@ -1392,7 +1392,7 @@ impl qobject::Backend {
         let path = self.arc_path_of(&name);
         let prefix = entry::parent(&path).to_string();
         let modifiable = ops::writer_for(&arc.path) != ops::Tool::None && !arc.path.starts_with(util::temp_root());
-        self.spawn_job("external", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, &[path.clone()]) {
+        self.spawn_job("external", "Extracting".into(), format!("Extracting {name}"), move |ctx| match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&path)) {
             Ok(dir) => {
                 let file = dir.join(&path);
                 let temp = modifiable.then(|| TempWatch { file: file.clone(), archive: arc.path.clone(), prefix, password: arc.password.clone() });

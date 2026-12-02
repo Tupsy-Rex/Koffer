@@ -50,7 +50,7 @@ fn main() {
     core::util::cleanup_stale();
     let headless = req["mode"] != "browse" && req["mode"] != "selftest";
     let _ = bridge::STARTUP.set(req);
-    core::ops::set_trash_fn(|p| bridge::qobject::move_to_trash(p));
+    core::ops::set_trash_fn(bridge::qobject::move_to_trash);
     let code = bridge::qobject::qrar_run(headless);
     core::util::cleanup_temp();
     std::process::exit(code);

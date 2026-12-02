@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    # Arch has current Qt 6, Kirigami and qqc2-desktop-style, matching a Plasma desktop.
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust \
+            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style breeze-icons 7zip
+
+      - uses: actions/checkout@v4
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Clippy
+        run: cargo clippy --release --all-targets --locked -- -D warnings
+
+      - name: Core tests
+        run: cargo test --release --locked
+
+      - name: UI self-test (offscreen)
+        run: ./scripts/ui-selftest.sh
+
+      - name: QML lint (informational)
+        continue-on-error: true
+        run: /usr/lib/qt6/bin/qmllint qml/*.qml

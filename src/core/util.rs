@@ -9,7 +9,7 @@ pub fn group(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -192,7 +192,7 @@ pub fn any_wildcard(masks: &[String], name: &str) -> bool {
 
 /// "*.txt; *.log\n*.tmp" -> ["*.txt", "*.log", "*.tmp"]
 pub fn split_masks(s: &str) -> Vec<String> {
-    s.split(|c| c == ';' || c == '\n' || c == ',')
+    s.split([';', '\n', ','])
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect()

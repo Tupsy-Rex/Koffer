@@ -767,7 +767,7 @@ pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()>
             let exe = seven()?.to_path_buf();
             // 7-Zip renames each item explicitly: the folder and everything under it
             let mut pairs = Vec::new();
-            for e in arc.index.under(&[from.clone()]).filter(|e| !e.synthetic) {
+            for e in arc.index.under(std::slice::from_ref(&from)).filter(|e| !e.synthetic) {
                 pairs.push(e.path.clone());
                 pairs.push(format!("{to}{}", &e.path[from.len()..]));
             }
