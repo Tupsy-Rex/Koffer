@@ -356,6 +356,7 @@ pub fn write(ctx: &Ctx, spec: &WriteSpec) -> OpResult<()> {
     let dir = spec.archive.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.qrar-{}.tmp", util::file_name_of(&spec.archive), std::process::id()));
+    util::register_temp(&tmp);
     let result = (|| -> OpResult<()> {
         let mut b = tar::Builder::new(Enc::new(File::create(&tmp)?, spec.comp, spec.level)?);
         b.follow_symlinks(false);
@@ -418,15 +419,19 @@ pub fn write(ctx: &Ctx, spec: &WriteSpec) -> OpResult<()> {
         enc.finish()?;
         Ok(())
     })();
-    match result {
+    let outcome = match result {
+        Ok(()) => std::fs::rename(&tmp, &spec.archive).map_err(OpError::from),
+        Err(e) => Err(e),
+    };
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    util::unregister_temp(&tmp);
+    match outcome {
         Ok(()) => {
-            std::fs::rename(&tmp, &spec.archive)?;
             ctx.progress(100, "");
             Ok(())
         }
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
+        Err(e) => Err(e),
     }
 }

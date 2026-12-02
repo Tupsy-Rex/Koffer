@@ -46,6 +46,7 @@ fn main() {
             p => req = json!({"mode": "browse", "path": absolute(p)}),
         }
     }
+    core::util::cleanup_stale();
     let headless = req["mode"] != "browse";
     let _ = bridge::STARTUP.set(req);
     core::ops::set_trash_fn(|p| bridge::qobject::move_to_trash(p));

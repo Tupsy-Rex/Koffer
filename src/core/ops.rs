@@ -403,6 +403,7 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
     std::fs::create_dir_all(&dest).map_err(|e| OpError::Failed(format!("Cannot create {}: {e}", dest.display())))?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let staging = dest.join(format!(".qrar-extract-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    util::register_temp(&staging);
     let raw = extract_raw(ctx, arc, sel, &staging);
     let result = (|| -> OpResult<()> {
         if let Err(e) = &raw {
@@ -424,6 +425,7 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&staging);
+    util::unregister_temp(&staging);
     match (raw, result) {
         (_, Err(OpError::Cancelled)) | (Err(OpError::Cancelled), _) => Err(OpError::Cancelled),
         (_, Err(e)) => Err(e),

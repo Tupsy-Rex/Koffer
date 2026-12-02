@@ -245,6 +245,105 @@ pub fn mtime_of(md: &std::fs::Metadata) -> Option<i64> {
     Some(md.mtime())
 }
 
+// ---------- crash hygiene: registry of in-flight temp paths ----------
+
+static REG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn registry_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"));
+    base.join("qrar").join("pending.txt")
+}
+
+/// Only paths QRAR itself creates may ever be cleaned up.
+fn is_ours(p: &Path) -> bool {
+    let n = file_name_of(p);
+    n.starts_with(".qrar-extract-") || (n.starts_with('.') && n.contains(".qrar-") && n.ends_with(".tmp"))
+}
+
+fn pid_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn edit_registry(reg: &Path, f: impl FnOnce(Vec<(u32, PathBuf)>) -> Vec<(u32, PathBuf)>) {
+    let _g = REG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let lines: Vec<(u32, PathBuf)> = std::fs::read_to_string(reg)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (pid, path) = l.split_once('\t')?;
+            Some((pid.parse().ok()?, PathBuf::from(path)))
+        })
+        .collect();
+    let out = f(lines);
+    if let Some(d) = reg.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let text: String = out.iter().map(|(pid, p)| format!("{pid}\t{}\n", p.display())).collect();
+    let _ = std::fs::write(reg, text);
+}
+
+/// Records a staging folder or temp file so it can be removed if QRAR is killed.
+pub fn register_temp(p: &Path) {
+    let pid = std::process::id();
+    let p = p.to_path_buf();
+    edit_registry(&registry_path(), move |mut v| {
+        v.push((pid, p));
+        v
+    });
+}
+
+pub fn unregister_temp(p: &Path) {
+    let p = p.to_path_buf();
+    edit_registry(&registry_path(), move |v| v.into_iter().filter(|(_, q)| *q != p).collect());
+}
+
+fn cleanup_registry(reg: &Path) -> usize {
+    let mut removed = 0;
+    edit_registry(reg, |v| {
+        v.into_iter()
+            .filter(|(pid, p)| {
+                if pid_alive(*pid) {
+                    return true;
+                }
+                if is_ours(p) {
+                    let ok = if p.is_dir() { std::fs::remove_dir_all(p).is_ok() } else { std::fs::remove_file(p).is_ok() };
+                    if ok {
+                        removed += 1;
+                    }
+                }
+                false
+            })
+            .collect()
+    });
+    removed
+}
+
+fn cleanup_temp_roots(dir: &Path) -> usize {
+    let mut removed = 0;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(pid) = name.strip_prefix("qrar-").and_then(|n| n.parse::<u32>().ok()) {
+                if pid != std::process::id() && !pid_alive(pid) && e.path().is_dir() && std::fs::remove_dir_all(e.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    removed
+}
+
+/// Removes leftovers of QRAR processes that no longer run. Returns how many were removed.
+pub fn cleanup_stale() -> usize {
+    let mut n = cleanup_registry(&registry_path());
+    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+        n += cleanup_temp_roots(Path::new(&rt));
+    }
+    n + cleanup_temp_roots(&std::env::temp_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +374,37 @@ mod tests {
         assert_eq!(parse_volume("700M - CD"), 700_000_000);
         assert_eq!(parse_volume("1,457,664"), 1_457_664);
         assert_eq!(parse_volume("100k"), 100_000);
+    }
+
+    #[test]
+    fn stale_cleanup() {
+        let base = new_temp_dir("hygiene");
+        let reg = base.join("pending.txt");
+        let dead = 999_999_999u32; // above pid_max, never alive
+        let staging = base.join(".qrar-extract-1-0");
+        let tmpfile = base.join(".a.tar.gz.qrar-1.tmp");
+        let foreign = base.join("not-ours");
+        let alive = base.join(".qrar-extract-2-0");
+        for d in [&staging, &foreign, &alive] {
+            std::fs::create_dir_all(d.join("x")).unwrap();
+        }
+        std::fs::write(&tmpfile, "x").unwrap();
+        let me = std::process::id();
+        std::fs::write(
+            &reg,
+            format!("{dead}\t{}\n{dead}\t{}\n{dead}\t{}\n{me}\t{}\n", staging.display(), tmpfile.display(), foreign.display(), alive.display()),
+        )
+        .unwrap();
+        assert_eq!(cleanup_registry(&reg), 2);
+        assert!(!staging.exists() && !tmpfile.exists());
+        assert!(foreign.exists(), "never touch paths that are not ours");
+        assert!(alive.exists(), "never touch a running process's files");
+        let left = std::fs::read_to_string(&reg).unwrap();
+        assert_eq!(left.lines().count(), 1);
+        // stale qrar-<pid> temp roots
+        std::fs::create_dir_all(base.join(format!("qrar-{dead}")).join("y")).unwrap();
+        std::fs::create_dir_all(base.join("qrar-notapid")).unwrap();
+        assert_eq!(cleanup_temp_roots(&base), 1);
+        assert!(base.join("qrar-notapid").exists());
     }
 }

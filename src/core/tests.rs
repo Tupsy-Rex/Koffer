@@ -35,7 +35,7 @@ fn roundtrip(fmt: &str, name: &str) {
     let d = fixture();
     let arc = add(&d, name, fmt, &["a.txt", "sub", "-dash.txt"], "", "");
     let ctx = Ctx::silent(Choice::Yes);
-    let mut o = ops::open(&ctx, &arc).unwrap();
+    let o = ops::open(&ctx, &arc).unwrap();
     assert!(o.index.get("sub/b.txt").is_some(), "{fmt}: {:?}", o.index.entries);
     assert!(o.index.get("-dash.txt").is_some());
     // add into a sub folder of the archive
