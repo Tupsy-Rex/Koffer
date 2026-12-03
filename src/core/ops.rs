@@ -635,7 +635,7 @@ fn stage_prefix(base: &Path, items: &[String], prefix: &str) -> OpResult<(PathBu
     Ok((stage, out))
 }
 
-pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
+fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     let base = PathBuf::from(&s.base_dir);
     let mut archive = PathBuf::from(&s.archive);
     if archive.is_relative() {
@@ -645,9 +645,6 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
         return Err(OpError::Failed("No files to add".into()));
     }
     let original_time = std::fs::metadata(&archive).and_then(|m| m.modified()).ok();
-    if original_time.is_some() {
-        backup_before_modify(&archive)?;
-    }
     let level = s.level.min(5);
     let excludes = util::split_masks(&s.excludes);
     let volume = util::parse_volume(&s.volume);
@@ -939,8 +936,7 @@ fn zip_eocd(f: &mut std::fs::File) -> OpResult<(u64, u64)> {
 }
 
 /// Sets (or clears, with "") the archive comment. ZIP is edited in place; RAR uses `rar c`.
-pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
-    backup_before_modify(path)?;
+fn set_comment_inner(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
     match format_id_for(path) {
         Some("zip") => {
             use std::io::{Seek, SeekFrom, Write};
@@ -1068,6 +1064,63 @@ pub fn join_volumes(ctx: &Ctx, path: &Path) -> OpResult<PathBuf> {
     Ok(out)
 }
 
+/// Runs a change to an existing archive: optional .bak backup, then a one-step undo snapshot
+/// that is committed when the change succeeds and dropped when it fails.
+fn modify<T>(path: &Path, label: String, f: impl FnOnce() -> OpResult<T>) -> OpResult<T> {
+    backup_before_modify(path)?;
+    let snap = super::undo::snapshot(path, &label);
+    let r = f();
+    if snap {
+        if r.is_ok() {
+            super::undo::commit(path);
+        } else {
+            super::undo::discard();
+        }
+    }
+    r
+}
+
+pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
+    let mut archive = PathBuf::from(&s.archive);
+    if archive.is_relative() {
+        archive = Path::new(&s.base_dir).join(archive);
+    }
+    // adding to an existing archive is a change that can be undone; creating one is not
+    if !archive.is_file() || is_multivolume_name(&archive) {
+        return add_inner(ctx, s);
+    }
+    let what = if s.items.len() == 1 { util::file_name_of(Path::new(&s.items[0])) } else { format!("{} items", s.items.len()) };
+    modify(&archive, format!("Add {what} to {}", util::file_name_of(&archive)), || add_inner(ctx, s))
+}
+
+pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
+    if writer_for(&arc.path) == Tool::None {
+        return delete_inner(ctx, arc, paths);
+    }
+    let what = if paths.len() == 1 { entry_name(&paths[0]) } else { format!("{} items", paths.len()) };
+    let path = arc.path.clone();
+    modify(&path, format!("Delete {what} from {}", util::file_name_of(&path)), || delete_inner(ctx, arc, paths))
+}
+
+pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
+    if writer_for(&arc.path) == Tool::None {
+        return rename_inner(ctx, arc, from, to);
+    }
+    let path = arc.path.clone();
+    modify(&path, format!("Rename {} to {} in {}", entry_name(from), entry_name(to), util::file_name_of(&path)), || rename_inner(ctx, arc, from, to))
+}
+
+pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
+    if !comment_supported(path) && format_id_for(path) != Some("zip") {
+        return set_comment_inner(ctx, path, comment);
+    }
+    modify(path, format!("Change the comment of {}", util::file_name_of(path)), || set_comment_inner(ctx, path, comment))
+}
+
+fn entry_name(p: &str) -> String {
+    super::entry::base(&normalize(p)).to_string()
+}
+
 fn not_modifiable(arc: &Opened) -> OpError {
     let why = if format_id_for(&arc.path) == Some("rar") {
         "RAR archives can only be modified when the 'rar' command line tool is installed."
@@ -1077,10 +1130,7 @@ fn not_modifiable(arc: &Opened) -> OpError {
     OpError::Failed(why.into())
 }
 
-pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
-    if writer_for(&arc.path) != Tool::None {
-        backup_before_modify(&arc.path)?;
-    }
+fn delete_inner(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
     match writer_for(&arc.path) {
         Tool::Tar => {
             let comp = tarfmt::comp_for(&arc.path).unwrap_or(Comp::None);
@@ -1143,10 +1193,7 @@ pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
     }
 }
 
-pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
-    if writer_for(&arc.path) != Tool::None {
-        backup_before_modify(&arc.path)?;
-    }
+fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
     let from = normalize(from);
     let to = normalize(to);
     if arc.index.get(&to).is_some() {

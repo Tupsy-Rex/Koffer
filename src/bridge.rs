@@ -217,6 +217,10 @@ pub mod qobject {
         #[qinvokable]
         fn save_session(self: Pin<&mut Backend>);
         #[qinvokable]
+        fn undo_info(self: &Backend) -> QString;
+        #[qinvokable]
+        fn start_undo(self: Pin<&mut Backend>);
+        #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
     }
 
@@ -368,7 +372,7 @@ struct Pending {
 
 /// Jobs that read or write whole archives run one at a time (and never write the same archive
 /// concurrently); everything else is "light" and may run next to them.
-const HEAVY: [&str; 14] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "benchmark", "checksums", "compare", "verify"];
+const HEAVY: [&str; 15] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "benchmark", "checksums", "compare", "verify", "undo"];
 
 impl State {
     fn ensure_tab(&mut self) {
@@ -2656,6 +2660,30 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    /// The archive change that Ctrl+Z would undo: {label, archive, time}, or {} when there is none.
+    pub fn undo_info(&self) -> QString {
+        match crate::core::undo::info() {
+            Some(s) => q(json!({"label": s.label, "archive": s.archive, "time": util::fmt_time(Some(s.time))}).to_string()),
+            None => q("{}"),
+        }
+    }
+
+    /// Restores the archive as it was before the last change (job "undo").
+    pub fn start_undo(self: Pin<&mut Self>) {
+        let current = self.top().map(|lv| (lv.arc.path.clone(), lv.arc.password.clone()));
+        let label = crate::core::undo::info().map(|s| s.label).unwrap_or_default();
+        self.spawn_job("undo", "Undo".into(), format!("Undo: {label}"), move |ctx| match crate::core::undo::restore() {
+            Ok(path) => {
+                let message = format!("Undone: {label}");
+                match current {
+                    Some((p, pw)) if p == path => Self::reload_outcome(ctx, &p, pw, message),
+                    _ => Outcome { ok: true, refresh: true, message, ..Default::default() },
+                }
+            }
+            Err(e) => fail(e),
+        });
     }
 
     /// Recently opened archives that still exist, newest first.

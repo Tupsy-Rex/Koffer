@@ -172,6 +172,7 @@ ApplicationWindow {
 
     function jobFinished(kind, ok, message, data) {
         progressWin.close()
+        refreshUndo()
         if (backend.busy) progressDelay.restart() // the next queued job is already running
         maybeNotify(kind, ok, message, data)
         var cancelled = message === "cancelled"
@@ -366,6 +367,9 @@ ApplicationWindow {
         }
         Menu {
             title: qsTr("&Commands")
+            onAboutToShow: root.refreshUndo()
+            MenuItem { action: actUndo }
+            MenuSeparator {}
             MenuItem { action: actAdd; text: qsTr("Add files to archive") }
             MenuItem { action: actExtract; text: qsTr("Extract to the specified folder") }
             MenuItem { action: actTest; text: qsTr("Test archived files") }
@@ -443,6 +447,18 @@ ApplicationWindow {
     }
 
     property var recentList: []
+    property var undoInfo: ({})
+    function refreshUndo() { root.undoInfo = root.parseOr(backend.undoInfo(), {}) }
+    Action {
+        id: actUndo
+        text: root.undoInfo.label ? qsTr("&Undo: %1").arg(root.undoInfo.label) : qsTr("&Undo")
+        icon.name: "edit-undo"
+        shortcut: "Ctrl+Z"
+        enabled: !!root.undoInfo.label
+        onTriggered: confirm.ask(qsTr("Undo"),
+                                 qsTr("Undo \"%1\"?\n\n%2 is put back exactly as it was before that change.").arg(root.undoInfo.label).arg(root.undoInfo.archive),
+                                 function () { backend.startUndo() })
+    }
     Timer { id: exitTimer; interval: root.startup.exitAfterMs || 0; onTriggered: Qt.quit() }
     Connections {
         target: Qt.application
@@ -987,6 +1003,7 @@ ApplicationWindow {
             Qt.quit()
         }
         if (s.exitAfterMs) exitTimer.start()
+        refreshUndo()
         refreshFavorites()
         root.previewOn = root.parseOr(backend.settings(), {}).previewPane === true
         var vm = root.parseOr(backend.settings(), {}).viewMode
@@ -1302,6 +1319,14 @@ ApplicationWindow {
                 function () {
                     if (!jobDone || backend.busy) return false
                     check(jobOk && backend.comment === "Line one\nLine two", "a two-line comment is saved and shown: " + JSON.stringify(backend.comment))
+                    check(actUndo.enabled && root.undoInfo.label === "Change the comment of demo.zip", "Ctrl+Z offers to undo the comment: " + root.undoInfo.label)
+                    resetJob()
+                    backend.startUndo()
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && backend.comment === "" && !actUndo.enabled, "undo removes the comment again and leaves nothing to undo")
                     backend.goUp()
                     return true
                 },
