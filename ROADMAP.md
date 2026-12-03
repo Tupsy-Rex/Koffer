@@ -18,6 +18,63 @@ Effort: **S** = an evening, **M** = a few days, **L** = a week or more.
 
 ---
 
+# Roadmap 2
+
+Roadmap 1 is nearly finished: QRAR already matches the classic archiver's workflow and goes well past it. Roadmap 2 is about four things: making it **robust** at scale, needing **fewer outside tools**, being **nicer to use every day**, and making it **easy to install and share**.
+
+Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more.
+
+## Phase 4: Robustness at scale (do first)
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 4.1 | **Big-archive benchmark in CI:** generate an archive with 200,000 entries and time open, scroll, select-all, search and extract. Fail CI on large slowdowns. | Every feature so far was checked on small fixtures. This catches performance regressions before users do. | M |
+| 4.2 | **Fuzz the parsers** (`cargo fuzz`): the 7-Zip listing parser, the ZIP comment writer, tar reading, the manifest parser and the CLI argument parser. | Archives come from strangers, and malformed input must never crash or corrupt. | M |
+| 4.3 | **Persistent error log:** `~/.local/state/qrar/qrar.log` holds the job history with failures and their 7-Zip output; Help → Show log. | When something goes wrong you can see what happened, without rerunning anything in a terminal. | S |
+| 4.4 | **Accessibility pass:** screen-reader names on every control, full keyboard reach in all dialogs, high-contrast and large-font check. | Desktop apps should work for everyone. | M |
+| 4.5 | **Translations, end to end:** make the Rust-side messages translatable too, and ship a first complete translation as proof. | The scaffolding exists but nothing is translated yet. | M |
+
+## Phase 5: Fewer outside tools
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 5.1 | **Built-in ZIP writing:** create, add, delete, rename and AES-encrypt ZIPs with the `zip` crate. 7-Zip stays as the fallback. | Finishes 3.1: ZIP becomes fully in-process, with exact per-file progress for writing too. | L |
+| 5.2 | **Built-in 7z reading:** evaluate a pure-Rust 7z decoder (for example the `sevenz-rust2` crate). Use it if it passes the same comparison tests 3.1 used, keeping 7-Zip as the fallback. | The two most common formats would no longer need an external program. | L |
+| 5.3 | **Streaming previews:** read a single entry straight from the archive into memory instead of extracting it to a temp folder (ZIP and tar first). | Faster preview pane and search, and no temp files. | M |
+| 5.4 | **Sandboxed extraction:** run untrusted extraction under Linux Landlock rules that only allow writing inside the destination folder. | Even a bug in a decoder cannot write outside the target. | M |
+
+## Phase 6: Nicer every day
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 6.1 | **Dual-pane mode (F10):** two file lists side by side, for example a folder on the left and an archive on the right. Copy between them with F5 or drag. | The fastest way to move files in and out of archives. | L |
+| 6.2 | **Quick filter box:** type to narrow the current list (with wildcards), Esc to clear. | Finding one file in a big folder without opening Find. | S |
+| 6.3 | **Image thumbnails** in Icons view, inside archives too (generated in the background and cached). | Icons view becomes useful for photo archives. | M |
+| 6.4 | **Session restore and recent archives:** reopen last session's tabs (opt-in), and a File → Recent archives list. | Pick up where you left off. | S |
+| 6.5 | **Breadcrumb path bar:** clickable path segments, including folders inside archives, with the editable text field one click away. | Faster navigation, and it matches Dolphin. | M |
+| 6.6 | **Undo last change to an archive** (Ctrl+Z), restoring from the automatic backup (1.9) when it is enabled. | Safety net for deletes and renames inside archives. | S |
+| 6.7 | **Watch folders** (from 2.17): auto-extract or auto-archive files dropped into a chosen folder, with rules. | Automation for downloads and backups. | M |
+
+## Phase 7: Install and share
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 7.1 | **AUR package** (from 3.4): `qrar-git` PKGBUILD, built and checked with `namcap` in CI. | Installs and updates like any other Arch package. | M |
+| 7.2 | **Tagged releases:** version numbers, CHANGELOG, and GitHub releases with a prebuilt tarball made by CI. | A stable thing to install and to refer to. | S |
+| 7.3 | **App icon and user guide** (from 3.5): an original SVG icon, and a short guide opened with F1 (Markdown, rendered in-app). | Looks finished; questions get answered. | M |
+| 7.4 | **Shell completions** for the CLI (bash, zsh, fish), installed by `install.sh` and the package. | Tab completion makes the CLI pleasant. | S |
+| 7.5 | **Flatpak and mount-as-folder** (from 2.4 and 2.13), as soon as `flatpak-builder` and a FUSE archive tool are available to test with. | Unblocks the two parked items. | M |
+
+## Suggested order for Roadmap 2
+
+1. **Measure and harden:** 4.1 big-archive benchmark, 4.3 error log, 4.2 fuzzing.
+2. **Quick daily wins:** 6.2 quick filter, 6.4 recent archives and session restore, 6.6 undo, 7.4 shell completions.
+3. **Install and share:** 7.2 releases, 7.1 AUR, 7.3 icon and guide.
+4. **Big features, one at a time:** 6.1 dual pane, 5.1 ZIP writing, 5.3 streaming previews, 6.3 thumbnails.
+5. **Deep work:** 5.2 built-in 7z, 5.4 sandboxing, 4.4 accessibility, 4.5 translations, 6.5 breadcrumbs, 6.7 watch folders.
+
+---
+
 ## Phase 0: Foundations (do first)
 
 These make everything after them cheaper and safer.
