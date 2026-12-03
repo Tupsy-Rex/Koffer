@@ -527,10 +527,24 @@ pub fn smart_dest(index: &Index, archive: &Path) -> PathBuf {
 }
 
 /// Extracts to a fresh temp folder with full paths; returns that folder.
+/// Checks the space a temporary copy of `sel` needs before anything is written.
+fn check_temp_space(index: &Index, sel: &[String], dir: &Path) -> OpResult<()> {
+    let needed: u64 = index.under(sel).filter(|e| !e.is_dir).map(|e| e.size).sum();
+    util::check_space(needed, dir).map_err(|m| OpError::Failed(format!("Cannot make a temporary copy. {m}")))
+}
+
+/// Extracts `sel` with full paths into a new temporary folder and returns it. Checks free space
+/// first; on any failure the folder is removed again, so nothing half-written is left behind.
 pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<PathBuf> {
     let dir = util::new_temp_dir("view");
-    extract_raw(ctx, arc, sel, &dir)?;
-    Ok(dir)
+    let r = check_temp_space(&arc.index, sel, &dir).and_then(|_| extract_raw(ctx, arc, sel, &dir));
+    match r {
+        Ok(_) => Ok(dir),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
 }
 
 /// Tests archive integrity of `sel` (archive paths; empty = everything).
@@ -828,6 +842,10 @@ pub fn convert(ctx: &Ctx, src: &Path, spec: &ConvertSpec) -> OpResult<PathBuf> {
     let dir = src.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let out = util::unique_path(&dir.join(format!("{}{ext}", util::strip_archive_ext(&util::file_name_of(src)))));
     let tmp = util::new_temp_dir("convert");
+    if let Err(e) = check_temp_space(&arc.index, &[], &tmp) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
     let result = (|| -> OpResult<()> {
         extract_raw(ctx, &mut arc, &[], &tmp)?;
         let mut items: Vec<String> = std::fs::read_dir(&tmp)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();

@@ -218,11 +218,24 @@ pub fn parse_volume(s: &str) -> u64 {
     (v * mul) as u64
 }
 
+/// Where temporary copies go (archives opened from inside archives, viewed or dragged files, ...).
+/// Always on disk under the cache folder, never in $XDG_RUNTIME_DIR: that is a small RAM-backed
+/// folder, and filling it breaks the whole desktop session (apps can no longer be started).
+pub fn temp_base() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir();
+    }
+    temp_base_for(std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from), &PathBuf::from(std::env::var_os("HOME").unwrap_or_default()))
+}
+
+fn temp_base_for(cache_home: Option<PathBuf>, home: &Path) -> PathBuf {
+    cache_home.unwrap_or_else(|| home.join(".cache")).join("koffer").join("tmp")
+}
+
 pub fn temp_root() -> &'static Path {
     static P: OnceLock<PathBuf> = OnceLock::new();
     P.get_or_init(|| {
-        let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let p = base.join(format!("koffer-{}", std::process::id()));
+        let p = temp_base().join(format!("koffer-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&p);
         p
     })
@@ -419,7 +432,8 @@ pub fn migrate_legacy_in(config: &Path, state: &Path, cache: &Path) -> Vec<Strin
 
 /// Removes leftovers of Koffer processes that no longer run. Returns how many were removed.
 pub fn cleanup_stale() -> usize {
-    let mut n = cleanup_registry(&registry_path());
+    let mut n = cleanup_registry(&registry_path()) + cleanup_temp_roots(&temp_base());
+    // older versions kept temporary copies in the runtime folder
     if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
         n += cleanup_temp_roots(Path::new(&rt));
     }
@@ -508,6 +522,16 @@ mod tests {
         assert!(migrate_legacy_in(&config, &state, &cache).is_empty(), "second run does nothing");
         // leftovers of old QRAR runs are still recognized
         assert!(is_ours(Path::new("/x/.qrar-extract-12-0")) && is_ours(Path::new("/x/.a.tar.gz.qrar-9.tmp")));
+    }
+
+    #[test]
+    fn temporary_copies_live_on_disk_not_in_the_runtime_folder() {
+        let home = Path::new("/home/someone");
+        assert_eq!(temp_base_for(None, home), Path::new("/home/someone/.cache/koffer/tmp"));
+        assert_eq!(temp_base_for(Some(PathBuf::from("/data/cache")), home), Path::new("/data/cache/koffer/tmp"));
+        if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+            assert!(!temp_base_for(None, home).starts_with(rt));
+        }
     }
 }
 

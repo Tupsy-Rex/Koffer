@@ -362,3 +362,17 @@ fn builtin_zip_reader_matches_7zip_and_falls_back() {
     assert_eq!(fs::read_to_string(eout.join("a.txt")).unwrap(), "hello");
 }
 
+#[test]
+fn failed_temporary_extraction_leaves_nothing_behind() {
+    let d = fixture();
+    let enc = add(&d, "locked.7z", "7z", &["a.txt"], "", "secret");
+    // no password available: the temporary extraction fails
+    let ctx = Ctx::silent(Choice::Yes);
+    let mut o = ops::open(&Ctx::new(Box::new(|_, _| {}), Box::new(|_, _| Some("secret".into())), Box::new(|_| (Choice::Yes, None))), &enc).unwrap();
+    o.password = None;
+    let views = || fs::read_dir(util::temp_root()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("view-")).count();
+    let before = views();
+    assert!(ops::extract_temp(&ctx, &mut o, &["a.txt".into()]).is_err());
+    assert_eq!(views(), before, "the half-made temporary folder was removed");
+}
+

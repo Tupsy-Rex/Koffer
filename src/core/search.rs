@@ -63,6 +63,11 @@ pub fn grep_archive(ctx: &Ctx, arc: &mut Opened, candidates: &[String], m: &Matc
         return Ok(vec![]);
     }
     let tmp = util::new_temp_dir("grep");
+    let needed: u64 = chosen.iter().filter_map(|c| arc.index.get(c)).map(|e| e.size).sum();
+    if let Err(m) = util::check_space(needed, &tmp) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(super::job::OpError::Failed(m));
+    }
     let r = ops::extract_raw(ctx, arc, &chosen, &tmp).map(|_| chosen.iter().filter(|c| grep_file(&tmp.join(c), m)).cloned().collect());
     let _ = std::fs::remove_dir_all(&tmp);
     r
