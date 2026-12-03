@@ -167,6 +167,7 @@ ApplicationWindow {
 
     function jobFinished(kind, ok, message, data) {
         progressWin.close()
+        if (backend.busy) progressDelay.restart() // the next queued job is already running
         maybeNotify(kind, ok, message, data)
         var cancelled = message === "cancelled"
         if (kind === "view") {
@@ -282,6 +283,7 @@ ApplicationWindow {
         }
     }
     Action { id: actJoin; text: qsTr("&Join volumes..."); icon.name: "merge"; onTriggered: backend.startJoin(root.sel()) }
+    Action { id: actJobs; text: qsTr("&Jobs..."); icon.name: "view-process-system"; shortcut: "Ctrl+J"; onTriggered: jobsWindow.open() }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     ActionGroup { id: viewGroup; exclusive: true }
     Action { id: actViewDetails; text: qsTr("&Details"); shortcut: "Ctrl+1"; checkable: true; checked: table.viewMode === "details"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("details") }
@@ -346,6 +348,8 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actConvert }
             MenuItem { action: actJoin }
+            MenuSeparator {}
+            MenuItem { action: actJobs }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
@@ -623,6 +627,13 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 text: table.selCount > 0 ? backend.selectionText(JSON.stringify(table.selectedNames())) : ""
             }
+            ToolButton {
+                visible: root.jobCount > 1
+                text: qsTr("%1 jobs").arg(root.jobCount)
+                icon.name: "view-process-system"
+                focusPolicy: Qt.NoFocus
+                onClicked: jobsWindow.open()
+            }
             Rectangle { width: 1; Layout.fillHeight: true; Layout.margins: 4; color: sys.mid }
             Label {
                 Layout.fillWidth: true
@@ -707,6 +718,8 @@ ApplicationWindow {
     InfoDialog { id: infoDialog; transientParent: root.ownerWindow; onRejected: root.finishHeadless() }
     ChecksumDialog { id: checksumDialog; backendRef: backend }
     CompareDialog { id: compareDialog }
+    JobsWindow { id: jobsWindow; backendRef: backend }
+    readonly property int jobCount: { try { return JSON.parse(backend.jobs).length } catch (e) { return 0 } }
     ConvertDialog {
         id: convertDialog
         transientParent: root.ownerWindow
@@ -872,6 +885,7 @@ ApplicationWindow {
         property bool jobOk: false
         property string jobMessage: ""
         property string jobData: ""
+        property int finishedCount: 0
 
         function check(cond, msg) {
             if (!cond) failures.push(msg)
@@ -881,7 +895,7 @@ ApplicationWindow {
         function has(list, n) { return list.indexOf(n) >= 0 }
         function resetJob() { jobDone = false; jobOk = false; jobMessage = "" }
         function closeAll() {
-            var wins = [addDialog, extractDialog, settingsDialog, findDialog, wizard, favoritesDialog, messages, textPrompt, replaceDialog, passwordDialog, progressWin, infoDialog]
+            var wins = [jobsWindow, addDialog, extractDialog, settingsDialog, findDialog, wizard, favoritesDialog, messages, textPrompt, replaceDialog, passwordDialog, progressWin, infoDialog]
             for (var i = 0; i < wins.length; i++) if (wins[i].visible) wins[i].close()
         }
 
@@ -893,6 +907,7 @@ ApplicationWindow {
                 selftest.jobOk = ok
                 selftest.jobMessage = message
                 selftest.jobData = data
+                selftest.finishedCount++
             }
         }
         Timer { id: stepper; interval: 100; repeat: true; onTriggered: selftest.tick() }
@@ -1161,6 +1176,24 @@ ApplicationWindow {
                 function () {
                     if (!jobDone) return false
                     check(!jobOk && jobMessage === "cancelled" && JSON.parse(backend.listDirs(dir + "/riskyout")).path !== dir + "/riskyout", "answering No cancels and writes nothing")
+                    // job queue: two heavy jobs run one after the other, a light job runs alongside
+                    finishedCount = 0
+                    backend.startTest('["demo.7z"]')
+                    backend.startTest('["demo.zip"]')
+                    backend.startInfo('["new.tar.zst"]')
+                    var js = JSON.parse(backend.jobs)
+                    var states = js.map(function (j) { return j.state }).join(",")
+                    check(js.length === 3 && js.filter(function (j) { return j.state === "queued" }).length === 1 && jobsWindow.jobs.length === 3,
+                          "second heavy job waits in the queue, the light job starts at once (" + states + ")")
+                    jobsWindow.open()
+                    check(jobsWindow.visible, "Jobs window opens")
+                    return true
+                },
+                function () {
+                    if (finishedCount < 3 || backend.busy) return false
+                    check(JSON.parse(backend.jobs).length === 0, "all queued jobs finished")
+                    closeAll()
+                    jobsWindow.close()
                     return true
                 }
             ]

@@ -56,6 +56,7 @@ pub mod qobject {
         #[qproperty(bool, sort_ascending)]
         #[qproperty(bool, show_hidden)]
         #[qproperty(bool, flat_view)]
+        #[qproperty(QString, jobs)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -159,6 +160,8 @@ pub mod qobject {
         fn answer_conflict(self: Pin<&mut Backend>, choice: &QString, new_name: &QString);
         #[qinvokable]
         fn cancel_job(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn cancel_job_id(self: Pin<&mut Backend>, id: i32);
         #[qinvokable]
         fn set_job_paused(self: Pin<&mut Backend>, paused: bool);
         #[qinvokable]
@@ -296,23 +299,57 @@ struct TempWatch {
     password: Option<String>,
 }
 
+/// A running job.
+struct JobSlot {
+    id: u64,
+    kind: String,
+    title: String,
+    heading: String,
+    heavy: bool,
+    tx: Sender<Answer>,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
+    started: std::time::Instant,
+    view: Option<String>,
+    tray_off: bool,
+    remember: Option<(String, String)>,
+    progress: u32,
+    file: String,
+    paused: bool,
+}
+
+type Work = Box<dyn FnOnce(&Ctx) -> Outcome + Send>;
+
+/// A job waiting for its lane.
+struct Pending {
+    id: u64,
+    kind: String,
+    title: String,
+    heading: String,
+    work: Work,
+}
+
+/// Jobs that read or write whole archives run one at a time (and never write the same archive
+/// concurrently); everything else is "light" and may run next to them.
+const HEAVY: [&str; 14] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "benchmark", "checksums", "compare", "verify"];
+
 #[derive(Default)]
 pub struct State {
     fs_dir: PathBuf,
     stack: Vec<Level>,
     view: Vec<Row>,
-    answer_tx: Option<Sender<Answer>>,
-    cancel: Option<Arc<AtomicBool>>,
-    pause: Option<Arc<AtomicBool>>,
-    background: Option<Arc<AtomicBool>>,
+    jobs: Vec<JobSlot>,
+    queue: std::collections::VecDeque<Pending>,
+    next_job: u64,
+    /// job currently showing a question (password / replace / confirm)
+    asking: Option<u64>,
+    /// held by a worker while it waits for an answer, so questions come one at a time
+    question_lock: Arc<Mutex<()>>,
     temps: Vec<TempWatch>,
     settings: Value,
     preview_gen: Arc<AtomicU64>,
     preview_dir: Option<PathBuf>,
-    job_kind: String,
-    job_started: Option<std::time::Instant>,
-    job_view: Option<String>,
-    remember: Option<(String, String)>,
 }
 
 pub struct BackendRust {
@@ -334,6 +371,7 @@ pub struct BackendRust {
     sort_ascending: bool,
     show_hidden: bool,
     flat_view: bool,
+    jobs: QString,
     st: State,
 }
 
@@ -362,6 +400,7 @@ impl Default for BackendRust {
             sort_ascending: true,
             show_hidden,
             flat_view,
+            jobs: q("[]"),
             st: State { settings, ..Default::default() },
         }
     }
@@ -712,32 +751,48 @@ impl qobject::Backend {
 
     // ---------- job machinery ----------
 
+    /// Queues a job; it starts as soon as its lane (heavy or light) is free.
     fn spawn_job<F>(mut self: Pin<&mut Self>, kind: &str, title: String, heading: String, work: F)
     where
         F: FnOnce(&Ctx) -> Outcome + Send + 'static,
     {
-        if *self.busy() {
-            self.as_mut().error(q("Another operation is still running."));
-            return;
+        let id = {
+            let st = self.as_mut().st();
+            st.next_job += 1;
+            st.next_job
+        };
+        self.as_mut().st().queue.push_back(Pending { id, kind: kind.to_string(), title, heading, work: Box::new(work) });
+        self.as_mut().pump();
+        self.as_mut().update_focus();
+    }
+
+    /// Starts every queued job whose lane is free, in queue order.
+    fn pump(mut self: Pin<&mut Self>) {
+        loop {
+            let st = &self.rust().st;
+            let heavy_busy = st.jobs.iter().any(|j| j.heavy);
+            let light_busy = st.jobs.iter().any(|j| !j.heavy);
+            let Some(pos) = st.queue.iter().position(|p| if HEAVY.contains(&p.kind.as_str()) { !heavy_busy } else { !light_busy }) else { break };
+            let p = self.as_mut().st().queue.remove(pos).unwrap();
+            self.as_mut().start_job(p);
         }
+    }
+
+    fn start_job(mut self: Pin<&mut Self>, p: Pending) {
+        let id = p.id;
         let use_wallet = self.rust().st.settings["kwallet"].as_bool().unwrap_or(false);
         let wallet_tried = Mutex::new(std::collections::HashSet::<String>::new());
         let (tx, rx) = channel::<Answer>();
         let rx = Arc::new(Mutex::new(rx));
         let thread = self.qt_thread();
         let (t1, t2, t3, t4) = (self.qt_thread(), self.qt_thread(), self.qt_thread(), self.qt_thread());
-        let rx2 = rx.clone();
-        let rx3 = rx.clone();
+        let (rx2, rx3) = (rx.clone(), rx.clone());
+        let lock = self.rust().st.question_lock.clone();
+        let (lock2, lock3) = (lock.clone(), lock.clone());
         let ctx = Ctx::new(
             Box::new(move |pct, file| {
                 let file = file.to_string();
-                let _ = t1.queue(move |mut b: Pin<&mut qobject::Backend>| {
-                    b.as_mut().set_progress(pct as i32);
-                    if !file.is_empty() {
-                        b.as_mut().set_job_file(q(&file));
-                    }
-                    b.as_mut().tray_update(pct, &file);
-                });
+                let _ = t1.queue(move |b: Pin<&mut qobject::Backend>| b.job_progress(id, pct, &file));
             }),
             Box::new(move |archive, wrong| {
                 // a password saved in KWallet is tried once per archive before asking
@@ -747,16 +802,24 @@ impl qobject::Backend {
                         return Some(saved);
                     }
                 }
+                let _turn = lock.lock();
                 let archive = archive.to_string();
-                let _ = t2.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().password_needed(q(&archive), wrong));
+                let _ = t2.queue(move |mut b: Pin<&mut qobject::Backend>| {
+                    b.as_mut().st().asking = Some(id);
+                    b.as_mut().password_needed(q(&archive), wrong)
+                });
                 match recv(&rx) {
                     Some(Answer::Password(p)) => p,
                     _ => None,
                 }
             }),
             Box::new(move |c: &Conflict| {
+                let _turn = lock2.lock();
                 let info = serde_json::to_string(c).unwrap_or_default();
-                let _ = t3.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().conflict(q(&info)));
+                let _ = t3.queue(move |mut b: Pin<&mut qobject::Backend>| {
+                    b.as_mut().st().asking = Some(id);
+                    b.as_mut().conflict(q(&info))
+                });
                 match recv(&rx2) {
                     Some(Answer::Conflict(ch, name)) => (ch, name),
                     _ => (Choice::Cancel, None),
@@ -764,66 +827,117 @@ impl qobject::Backend {
             }),
         )
         .with_confirm(Box::new(move |title: &str, lines: &[String]| {
+            let _turn = lock3.lock();
             let info = json!({"title": title, "lines": lines}).to_string();
-            let _ = t4.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().confirm_needed(q(&info)));
+            let _ = t4.queue(move |mut b: Pin<&mut qobject::Backend>| {
+                b.as_mut().st().asking = Some(id);
+                b.as_mut().confirm_needed(q(&info))
+            });
             matches!(recv(&rx3), Some(Answer::Confirm(true)))
         }));
-        {
-            let st = self.as_mut().st();
-            st.answer_tx = Some(tx);
-            st.cancel = Some(ctx.cancel.clone());
-            st.pause = Some(ctx.paused.clone());
-            st.background = Some(ctx.background.clone());
-        }
-        self.as_mut().set_job_title(q(&title));
-        self.as_mut().set_job_heading(q(&heading));
-        self.as_mut().set_job_file(QString::default());
-        self.as_mut().set_progress(0);
-        self.as_mut().set_paused(false);
-        {
-            let st = self.as_mut().st();
-            st.job_kind = kind.to_string();
-            st.job_started = Some(std::time::Instant::now());
-            st.job_view = None;
-        }
-        self.as_mut().set_busy(true);
-        let kind = kind.to_string();
+        let slot = JobSlot {
+            id,
+            heavy: HEAVY.contains(&p.kind.as_str()),
+            kind: p.kind.clone(),
+            title: p.title,
+            heading: p.heading,
+            tx,
+            cancel: ctx.cancel.clone(),
+            pause: ctx.paused.clone(),
+            background: ctx.background.clone(),
+            started: std::time::Instant::now(),
+            view: None,
+            tray_off: false,
+            remember: None,
+            progress: 0,
+            file: String::new(),
+            paused: false,
+        };
+        self.as_mut().st().jobs.push(slot);
+        let kind = p.kind;
+        let work = p.work;
         std::thread::spawn(move || {
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&ctx)))
                 .unwrap_or_else(|_| Outcome { message: "Internal error".into(), ..Default::default() });
             let msgs = ctx.messages();
-            let _ = thread.queue(move |b: Pin<&mut qobject::Backend>| b.finish_job(&kind, out, msgs));
+            let _ = thread.queue(move |b: Pin<&mut qobject::Backend>| b.finish_job(id, &kind, out, msgs));
         });
     }
 
-    /// Mirrors progress of long jobs into Plasma's system tray (after they have run for a second).
-    fn tray_update(mut self: Pin<&mut Self>, pct: u32, file: &str) {
-        const TRACKED: [&str; 7] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark"];
+    /// The job whose progress the progress window shows: the running heavy job, else the first one.
+    fn focus_id(&self) -> Option<u64> {
+        let jobs = &self.rust().st.jobs;
+        jobs.iter().find(|j| j.heavy).or_else(|| jobs.first()).map(|j| j.id)
+    }
+
+    /// Mirrors the focused job into the QML properties and publishes the jobs list.
+    fn update_focus(mut self: Pin<&mut Self>) {
+        let focus = self.focus_id();
         let st = &self.rust().st;
-        if !st.settings["trayProgress"].as_bool().unwrap_or(true) || !TRACKED.contains(&st.job_kind.as_str()) {
+        let (title, heading, file, progress, paused) = match focus.and_then(|id| st.jobs.iter().find(|j| j.id == id)) {
+            Some(j) => (j.title.clone(), j.heading.clone(), j.file.clone(), j.progress as i32, j.paused),
+            None => (String::new(), String::new(), String::new(), 0, false),
+        };
+        let mut list: Vec<Value> = st
+            .jobs
+            .iter()
+            .map(|j| json!({"id": j.id, "title": j.title, "file": j.file, "progress": j.progress, "state": if j.paused { "paused" } else { "running" }, "heavy": j.heavy}))
+            .collect();
+        list.extend(st.queue.iter().map(|p| json!({"id": p.id, "title": p.title, "file": "", "progress": 0, "state": "queued", "heavy": HEAVY.contains(&p.kind.as_str())})));
+        let busy = !st.jobs.is_empty();
+        self.as_mut().set_job_title(q(&title));
+        self.as_mut().set_job_heading(q(&heading));
+        self.as_mut().set_job_file(q(&file));
+        self.as_mut().set_progress(progress);
+        self.as_mut().set_paused(paused);
+        self.as_mut().set_jobs(q(Value::Array(list).to_string()));
+        self.as_mut().set_busy(busy);
+    }
+
+    fn job_progress(mut self: Pin<&mut Self>, id: u64, pct: u32, file: &str) {
+        let Some(j) = self.as_mut().st().jobs.iter_mut().find(|j| j.id == id) else { return };
+        j.progress = pct;
+        if !file.is_empty() {
+            j.file = file.to_string();
+        }
+        self.as_mut().tray_update(id, pct, file);
+        self.as_mut().update_focus();
+    }
+
+    /// Mirrors progress of long jobs into Plasma's system tray (after they have run for a second).
+    fn tray_update(mut self: Pin<&mut Self>, id: u64, pct: u32, file: &str) {
+        const TRACKED: [&str; 10] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark", "convert", "protect", "checksums"];
+        let enabled = self.rust().st.settings["trayProgress"].as_bool().unwrap_or(true);
+        let Some(j) = self.as_mut().st().jobs.iter_mut().find(|j| j.id == id) else { return };
+        if !enabled || j.tray_off || !TRACKED.contains(&j.kind.as_str()) {
             return;
         }
-        if st.job_view.is_none() {
-            if st.job_started.map(|t| t.elapsed().as_millis() < 1000).unwrap_or(true) {
+        if j.view.is_none() {
+            if j.started.elapsed().as_millis() < 1000 {
                 return;
             }
-            let title = self.job_title().to_string();
-            let path = qobject::jobview_start(&title, "package-x-generic");
+            let path = qobject::jobview_start(&j.title, "package-x-generic");
             if path.is_empty() {
-                // no tracker: don't ask again for this job
-                self.as_mut().st().job_started = None;
+                j.tray_off = true; // no tracker running: don't ask again for this job
                 return;
             }
-            self.as_mut().st().job_view = Some(path);
+            j.view = Some(path);
         }
-        if let Some(view) = &self.rust().st.job_view {
+        if let Some(view) = &j.view {
             qobject::jobview_update(view, pct, file);
         }
     }
 
-    fn finish_job(mut self: Pin<&mut Self>, kind: &str, out: Outcome, msgs: Vec<String>) {
-        if let Some((archive, pw)) = self.as_mut().st().remember.take() {
-            if out.ok {
+    fn finish_job(mut self: Pin<&mut Self>, id: u64, kind: &str, out: Outcome, msgs: Vec<String>) {
+        let slot = {
+            let st = self.as_mut().st();
+            if st.asking == Some(id) {
+                st.asking = None;
+            }
+            st.jobs.iter().position(|j| j.id == id).map(|i| st.jobs.remove(i))
+        };
+        if let Some(slot) = slot {
+            if let (Some((archive, pw)), true) = (slot.remember, out.ok) {
                 if qobject::wallet_write(&archive, &pw) {
                     let st = self.as_mut().st();
                     st.settings["kwallet"] = json!(true);
@@ -832,20 +946,11 @@ impl qobject::Backend {
                     self.as_mut().error(q("The password could not be saved in KWallet."));
                 }
             }
+            if let Some(view) = slot.view {
+                let err = if out.ok || out.message == "cancelled" { String::new() } else { out.message.clone() };
+                qobject::jobview_finish(&view, &err);
+            }
         }
-        if let Some(view) = self.as_mut().st().job_view.take() {
-            let err = if out.ok || out.message == "cancelled" { String::new() } else { out.message.clone() };
-            qobject::jobview_finish(&view, &err);
-        }
-        {
-            let st = self.as_mut().st();
-            st.answer_tx = None;
-            st.cancel = None;
-            st.pause = None;
-            st.background = None;
-        }
-        self.as_mut().set_busy(false);
-        self.as_mut().set_paused(false);
         if let Some(pw) = out.password.clone() {
             if let Some(lv) = self.as_mut().st().stack.last_mut() {
                 lv.arc.password = Some(pw);
@@ -890,6 +995,9 @@ impl qobject::Backend {
         let data = if out.data.is_empty() { serde_json::to_string(&msgs).unwrap_or_default() } else { out.data };
         let message = if !out.ok && out.message.is_empty() { "Operation failed".to_string() } else { out.message };
         let message = if !msgs.is_empty() && out.ok && message.is_empty() { String::new() } else { message };
+        // start what was waiting before telling QML, so `busy` stays true when more work follows
+        self.as_mut().pump();
+        self.as_mut().update_focus();
         self.as_mut().job_finished(q(kind), out.ok, q(&message), q(&data));
     }
 
@@ -2040,57 +2148,77 @@ impl qobject::Backend {
 
     pub fn answer_password(mut self: Pin<&mut Self>, password: &QString, ok: bool, remember: bool, archive: &QString) {
         let pw = ok.then(|| password.to_string());
-        // saved to KWallet only after the job succeeds with this password
-        self.as_mut().st().remember = match (&pw, remember) {
-            (Some(p), true) => Some((archive.to_string(), p.clone())),
-            _ => None,
-        };
-        if let Some(tx) = &self.as_mut().st().answer_tx {
-            let _ = tx.send(Answer::Password(pw));
+        let rust = self.as_mut().rust_mut().get_mut();
+        if let Some(j) = rust.asking_job() {
+            // saved to KWallet only after the job succeeds with this password
+            j.remember = match (&pw, remember) {
+                (Some(p), true) => Some((archive.to_string(), p.clone())),
+                _ => None,
+            };
+            let _ = j.tx.send(Answer::Password(pw));
         }
+        rust.st.asking = None;
     }
 
     pub fn answer_confirm(mut self: Pin<&mut Self>, yes: bool) {
-        if let Some(tx) = &self.as_mut().st().answer_tx {
-            let _ = tx.send(Answer::Confirm(yes));
+        let rust = self.as_mut().rust_mut().get_mut();
+        if let Some(j) = rust.asking_job() {
+            let _ = j.tx.send(Answer::Confirm(yes));
         }
+        rust.st.asking = None;
     }
 
     pub fn answer_conflict(mut self: Pin<&mut Self>, choice: &QString, new_name: &QString) {
         let c = Choice::parse(&choice.to_string());
         let n = Some(new_name.to_string()).filter(|s| !s.is_empty());
-        if let Some(tx) = &self.as_mut().st().answer_tx {
-            let _ = tx.send(Answer::Conflict(c, n));
+        let rust = self.as_mut().rust_mut().get_mut();
+        if let Some(j) = rust.asking_job() {
+            let _ = j.tx.send(Answer::Conflict(c, n));
+        }
+        rust.st.asking = None;
+    }
+
+    /// Cancels the job shown in the progress window.
+    pub fn cancel_job(self: Pin<&mut Self>) {
+        if let Some(id) = self.focus_id() {
+            self.cancel_job_id(id as i32);
         }
     }
 
-    pub fn cancel_job(mut self: Pin<&mut Self>) {
+    /// Cancels a running job, or removes a queued one.
+    pub fn cancel_job_id(mut self: Pin<&mut Self>, id: i32) {
+        let id = id as u64;
         let st = self.as_mut().st();
-        if let Some(c) = &st.cancel {
-            c.store(true, Ordering::Relaxed);
+        if let Some(pos) = st.queue.iter().position(|p| p.id == id) {
+            let p = st.queue.remove(pos).unwrap();
+            self.as_mut().update_focus();
+            self.as_mut().job_finished(q(&p.kind), false, q("cancelled"), q("[]"));
+            return;
         }
-        if let Some(p) = &st.pause {
-            p.store(false, Ordering::Relaxed);
-        }
-        // unblock a worker waiting for an answer
-        if let Some(tx) = &st.answer_tx {
-            let _ = tx.send(Answer::Password(None));
+        if let Some(j) = st.jobs.iter().find(|j| j.id == id) {
+            j.cancel.store(true, Ordering::Relaxed);
+            j.pause.store(false, Ordering::Relaxed);
+            // unblock a worker waiting for an answer
+            let _ = j.tx.send(Answer::Password(None));
         }
     }
 
     pub fn set_job_paused(mut self: Pin<&mut Self>, paused: bool) {
-        if let Some(p) = &self.as_mut().st().pause {
-            p.store(paused, Ordering::Relaxed);
+        let Some(id) = self.focus_id() else { return };
+        if let Some(j) = self.as_mut().st().jobs.iter_mut().find(|j| j.id == id) {
+            j.pause.store(paused, Ordering::Relaxed);
+            j.paused = paused;
+            if let Some(view) = &j.view {
+                qobject::jobview_suspend(view, paused);
+            }
         }
-        self.as_mut().set_paused(paused);
-        if let Some(view) = &self.rust().st.job_view {
-            qobject::jobview_suspend(view, paused);
-        }
+        self.as_mut().update_focus();
     }
 
     pub fn set_background(mut self: Pin<&mut Self>, background: bool) {
-        if let Some(b) = &self.as_mut().st().background {
-            b.store(background, Ordering::Relaxed);
+        let Some(id) = self.focus_id() else { return };
+        if let Some(j) = self.as_mut().st().jobs.iter().find(|j| j.id == id) {
+            j.background.store(background, Ordering::Relaxed);
         }
     }
 
@@ -2344,5 +2472,13 @@ fn merge_json(base: &mut Value, extra: Value) {
         for (k, v) in e {
             b.insert(k, v);
         }
+    }
+}
+
+impl BackendRust {
+    /// The job that asked the current question (falls back to the focused job).
+    fn asking_job(&mut self) -> Option<&mut JobSlot> {
+        let id = self.st.asking.or_else(|| self.st.jobs.iter().find(|j| j.heavy).or_else(|| self.st.jobs.first()).map(|j| j.id))?;
+        self.st.jobs.iter_mut().find(|j| j.id == id)
     }
 }
