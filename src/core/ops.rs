@@ -58,6 +58,7 @@ pub fn formats() -> Vec<Format> {
         f("tar.bz2", "TAR.BZ2", ".tar.bz2"),
         f("tar.xz", "TAR.XZ", ".tar.xz"),
         f("tar.zst", "TAR.ZST", ".tar.zst"),
+        f("sfx", "SFX (.sh)", ".sh"),
     ]
 }
 
@@ -560,6 +561,7 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     let pw = Some(s.password.clone()).filter(|p| !p.is_empty());
     let fmt = if archive.exists() { format_id_for(&archive).unwrap_or(s.format.as_str()).to_string() } else { s.format.clone() };
     match fmt.as_str() {
+        "sfx" => write_sfx(ctx, &archive, &base, &s.items, &s.prefix, level, &excludes)?,
         "tar" | "tar.gz" | "tar.bz2" | "tar.xz" | "tar.zst" => {
             let comp = match fmt.as_str() {
                 "tar.gz" => Comp::Gzip,
@@ -668,7 +670,7 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
         }
         other => return Err(OpError::Failed(format!("Cannot create archives of type {other}"))),
     }
-    if s.test_after && volume == 0 {
+    if s.test_after && volume == 0 && fmt != "sfx" {
         let mut opened = open(ctx, &archive)?;
         if opened.password.is_none() {
             opened.password = pw.clone();
@@ -740,6 +742,50 @@ pub fn convert(ctx: &Ctx, src: &Path, spec: &ConvertSpec) -> OpResult<PathBuf> {
         ctx.msg(format!("Cannot move {} to the trash", src.display()));
     }
     Ok(out)
+}
+
+/// Shell header of a self-extracting archive. Everything after the marker line is a tar.gz.
+const SFX_HEADER: &str = r#"#!/bin/sh
+# Self-extracting archive created by QRAR.
+# Usage: sh NAME.sh [destination folder]
+# Without a destination, files go to a folder named after this file, next to it.
+set -e
+me="$0"
+name=$(basename "$me" .sh)
+dest="${1:-$(dirname "$me")/$name}"
+mkdir -p "$dest"
+skip=$(awk '/^__QRAR_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$me")
+tail -n +"$skip" "$me" | tar -xzf - -C "$dest"
+echo "Extracted to $dest"
+exit 0
+__QRAR_PAYLOAD_BELOW__
+"#;
+
+/// Builds `archive` as a POSIX shell script followed by a tar.gz payload, and makes it executable.
+fn write_sfx(ctx: &Ctx, archive: &Path, base: &Path, items: &[String], prefix: &str, level: usize, excludes: &[String]) -> OpResult<()> {
+    let payload = util::new_temp_dir("sfx").join("payload.tar.gz");
+    tarfmt::write(
+        ctx,
+        &tarfmt::WriteSpec {
+            archive: payload.clone(),
+            comp: Comp::Gzip,
+            level: level.max(1),
+            base_dir: base.to_path_buf(),
+            items: items.to_vec(),
+            prefix: prefix.to_string(),
+            deletes: vec![],
+            renames: vec![],
+            update: 0,
+            excludes: excludes.to_vec(),
+        },
+    )?;
+    let mut out = SFX_HEADER.as_bytes().to_vec();
+    out.extend(std::fs::read(&payload)?);
+    let _ = std::fs::remove_file(&payload);
+    std::fs::write(archive, out)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(archive, std::fs::Permissions::from_mode(0o755))?;
+    Ok(())
 }
 
 fn not_modifiable(arc: &Opened) -> OpError {

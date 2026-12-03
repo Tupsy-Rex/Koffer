@@ -145,3 +145,21 @@ fn convert_zip_to_tar_zst_and_7z() {
     assert!(again.to_string_lossy().ends_with("c(1).7z"));
 }
 
+#[test]
+fn self_extracting_sh_runs() {
+    let d = fixture();
+    let sfx = add(&d, "pack.sh", "sfx", &["a.txt", "sub"], "", "");
+    use std::os::unix::fs::PermissionsExt;
+    assert!(fs::metadata(&sfx).unwrap().permissions().mode() & 0o111 != 0, "executable");
+    // default destination: a folder named after the script, next to it
+    let st = std::process::Command::new("sh").arg(&sfx).output().unwrap();
+    assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
+    assert_eq!(fs::read_to_string(d.join("pack/a.txt")).unwrap(), "hello");
+    assert_eq!(fs::read_to_string(d.join("pack/sub/b.txt")).unwrap(), "world");
+    // explicit destination
+    let out = d.join("elsewhere");
+    let st = std::process::Command::new("sh").arg(&sfx).arg(&out).output().unwrap();
+    assert!(st.status.success());
+    assert!(out.join("sub/b.txt").exists());
+}
+
