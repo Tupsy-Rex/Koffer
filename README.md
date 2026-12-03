@@ -34,6 +34,9 @@ Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, 
 ./uninstall.sh
 ```
 
+`install.sh` also installs shell completions for the `koffer` command line: bash and fish pick them
+up automatically; zsh needs `fpath=(~/.local/share/zsh/site-functions $fpath)` before `compinit`.
+
 Or run from the source tree: `cargo run --release -- [path]`.
 
 ## Keyboard

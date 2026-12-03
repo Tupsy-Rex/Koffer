@@ -23,5 +23,10 @@ for ts in i18n/koffer_*.ts; do
     mkdir -p "$DATA/koffer/translations"
     "$LRELEASE" -silent "$ts" -qm "$DATA/koffer/translations/$(basename "${ts%.ts}").qm"
 done
+# shell completions for the command line (bash, fish; zsh needs one line in ~/.zshrc)
+install -Dm644 packaging/completions/koffer.bash "$DATA/bash-completion/completions/koffer"
+install -Dm644 packaging/completions/koffer.fish "$DATA/fish/vendor_completions.d/koffer.fish"
+install -Dm644 packaging/completions/_koffer "$DATA/zsh/site-functions/_koffer"
 command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/applications" || true
 echo "Installed koffer to $BIN. Make sure $BIN is on your PATH."
+echo "zsh users: add 'fpath=($DATA/zsh/site-functions \$fpath)' before 'compinit' in ~/.zshrc for completions."

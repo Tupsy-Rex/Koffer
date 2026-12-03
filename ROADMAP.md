@@ -65,6 +65,13 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 | 7.4 | **Shell completions** for the CLI (bash, zsh, fish), installed by `install.sh` and the package. | Tab completion makes the CLI pleasant. | S |
 | 7.5 | **Flatpak and mount-as-folder** (from 2.4 and 2.13), as soon as `flatpak-builder` and a FUSE archive tool are available to test with. | Unblocks the two parked items. | M |
 
+## Roadmap 2 progress
+
+- ✅ **Step 1, measure and harden:** 4.1 big-archive benchmark in CI, 4.3 job log, 4.2 fuzzing (plus the fixes they found)
+- ✅ **Renamed** QRAR to **Koffer**, with migration of settings, log and KWallet passwords
+- ✅ **Step 2, quick daily wins:** 6.2 quick filter, 6.4 recent archives and session restore, 6.6 undo (Ctrl+Z), 7.4 shell completions
+- ⏭ **Next, step 3:** 7.2 tagged releases, 7.1 AUR package, 7.3 icon and user guide
+
 ## Suggested order for Roadmap 2
 
 1. **Measure and harden:** 4.1 big-archive benchmark, 4.3 error log, 4.2 fuzzing.

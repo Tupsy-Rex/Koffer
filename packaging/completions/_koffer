@@ -1,0 +1,37 @@
+#compdef koffer
+# zsh completion for koffer
+
+_koffer_archives() {
+    _files -g '*.(#i)(7z|zip|rar|tar|gz|tgz|bz2|tbz2|xz|txz|zst|tzst|cab|iso|jar|wim|cpio|001|sh)(-.)'
+}
+
+_koffer() {
+    if (( CURRENT == 2 )); then
+        local -a cmds
+        cmds=('a:add files to an archive' 'x:extract an archive' 'l:list an archive' 't:test an archive' 'd:delete entries from an archive')
+        _alternative \
+            'commands:command:(( ${cmds} ))' \
+            'options:option:(--add --add-to --extract --extract-here --extract-subdir --extract-smart --help)' \
+            'files:file:_files'
+        return
+    fi
+    case ${words[2]} in
+        a) _arguments -s \
+               '-m-[compression level 0 (store) to 5 (best)]:level:(0 1 2 3 4 5)' \
+               '-p[password]:password: ' \
+               '-v[volume size, e.g. 700M]:size: ' \
+               '*-x[exclude files matching a mask]:mask: ' \
+               '--delete[move the files to the trash after adding]' \
+               '-q[quiet]' \
+               '*:file:_files' ;;
+        x) _arguments -s '-p[password]:password: ' '-y[overwrite existing files]' '-n[skip existing files]' \
+               '-r[rename new files automatically]' '-q[quiet]' '1:archive:_koffer_archives' '2:destination:_files -/' ;;
+        l) _arguments -s '-p[password]:password: ' '--json[machine-readable output]' '1:archive:_koffer_archives' ;;
+        t) _arguments -s '-p[password]:password: ' '-q[quiet]' '1:archive:_koffer_archives' ;;
+        d) _arguments -s '-p[password]:password: ' '-q[quiet]' '1:archive:_koffer_archives' '*:entry: ' ;;
+        --extract*) _koffer_archives ;;
+        *) _files ;;
+    esac
+}
+
+_koffer "$@"
