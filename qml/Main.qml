@@ -531,6 +531,21 @@ ApplicationWindow {
                     highlighted: address.highlightedIndex === index
                 }
             }
+            TextField {
+                id: filterField
+                Layout.preferredWidth: 200
+                placeholderText: qsTr("Filter (/)")
+                text: backend.filter
+                selectByMouse: true
+                onTextEdited: filterDelay.restart()
+                onAccepted: { filterDelay.stop(); backend.applyFilter(text); table.forceActiveFocus() }
+                Keys.onEscapePressed: { text = ""; backend.applyFilter(""); table.forceActiveFocus() }
+                Keys.onDownPressed: table.forceActiveFocus()
+                Timer { id: filterDelay; interval: 150; onTriggered: backend.applyFilter(filterField.text) }
+                ToolTip.visible: hovered && !activeFocus
+                ToolTip.delay: 700
+                ToolTip.text: qsTr("Show only matching names. Plain text matches anywhere; * and ? are wildcards. Esc clears.")
+            }
         }
     }
 
@@ -553,6 +568,7 @@ ApplicationWindow {
             onSortRequested: (c) => backend.setSort(c)
             onRenameRequested: (o, n) => backend.startRename(o, n)
             onGroupKey: (k) => root.selectGroup(k)
+            onFilterKey: { filterField.forceActiveFocus(); filterField.selectAll() }
             onContextMenuRequested: (x, y) => contextMenu.popup(table, x, y)
             onDragOutRequested: table.beginDrag(root.parseOr(backend.prepareDrag(JSON.stringify(table.targetNames())), []))
             onFilesDropped: (urls) => {
@@ -1084,9 +1100,20 @@ ApplicationWindow {
                     check(backend.selectionText(JSON.stringify(table.selectedNames())).indexOf("Selected 1 folder") === 0, "status bar selection text")
                     return true
                 },
+                function () {
+                    backend.applyFilter("*.7z")
+                    check(table.count === 2 && table.indexOfName("demo.7z") === 1, "filter *.7z shows only demo.7z (" + backend.totalText + ")")
+                    backend.applyFilter("DOC")
+                    check(table.count === 2 && table.indexOfName("docs") === 1, "plain-text filter is case-insensitive")
+                    backend.applyFilter("")
+                    check(table.count >= 4, "clearing the filter shows everything again")
+                    backend.applyFilter("demo")
+                    return true
+                },
                 function () { root.activate("demo.7z"); return true },
                 function () {
                     if (!backend.inArchive || backend.busy) return false
+                    check(backend.filter === "", "opening an archive clears the filter")
                     check(table.indexOfName("docs") >= 0, "archive root shows docs")
                     check(table.columns.length === 6, "archive view has 6 columns")
                     root.activate("docs")

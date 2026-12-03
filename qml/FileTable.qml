@@ -37,6 +37,7 @@ FocusScope {
     signal renameRequested(string oldName, string newName)
     signal sortRequested(int column)
     signal groupKey(string kind)
+    signal filterKey
 
     SystemPalette { id: sys; colorGroup: SystemPalette.Active }
     // Below 1 in frosted mode so the blurred desktop shows through the list.
@@ -274,6 +275,7 @@ FocusScope {
             setCurrent(currentIndex + 1, Qt.ControlModifier)
             break
         case Qt.Key_Space: toggle(currentIndex); break
+        case Qt.Key_Slash: filterKey(); break
         case Qt.Key_Plus: groupKey("select"); break
         case Qt.Key_Minus: groupKey("deselect"); break
         case Qt.Key_Asterisk: groupKey("invert"); break

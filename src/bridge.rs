@@ -60,6 +60,7 @@ pub mod qobject {
         #[qproperty(bool, translucent)]
         #[qproperty(QString, jobs)]
         #[qproperty(QString, tabs)]
+        #[qproperty(QString, filter)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -207,6 +208,8 @@ pub mod qobject {
         fn is_archive_name(self: &Backend, name: &QString) -> bool;
         #[qinvokable]
         fn log_path(self: &Backend) -> QString;
+        #[qinvokable]
+        fn apply_filter(self: Pin<&mut Backend>, text: &QString);
         #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
     }
@@ -424,6 +427,8 @@ pub struct State {
     question_lock: Arc<Mutex<()>>,
     tabs: Vec<Tab>,
     active: usize,
+    /// location the quick filter was typed in; showing any other location clears it
+    filter_loc: String,
     next_tab: u64,
     /// set while a job result is applied to a tab that is not shown: no redraws
     suppress: bool,
@@ -455,6 +460,7 @@ pub struct BackendRust {
     translucent: bool,
     jobs: QString,
     tabs: QString,
+    filter: QString,
     st: State,
 }
 
@@ -487,6 +493,7 @@ impl Default for BackendRust {
             translucent,
             jobs: q("[]"),
             tabs: q("[]"),
+            filter: QString::default(),
             st: State { settings, ..Default::default() },
         }
     }
@@ -793,6 +800,21 @@ impl qobject::Backend {
             writable = false;
             has_pw = ops::default_password().is_some();
         }
+        // quick filter: plain text matches anywhere (case-insensitive), * and ? are wildcards
+        let mut filter = self.filter().to_string();
+        if !filter.is_empty() && self.rust().st.filter_loc != location {
+            filter.clear();
+        }
+        let total = if filter.is_empty() {
+            total
+        } else {
+            let all = rows.iter().filter(|r| !r.up).count();
+            let pat = filter.to_lowercase();
+            let wild = pat.contains('*') || pat.contains('?');
+            rows.retain(|r| r.up || if wild { util::wildcard(&pat, &r.n) } else { r.n.to_lowercase().contains(&pat) });
+            let shown = rows.iter().filter(|r| !r.up).count();
+            format!("{} of {} items match \"{}\"", util::group(shown as u64), util::group(all as u64), filter)
+        };
         let t_rows = t_start.elapsed();
         // sort: ".." first, folders before files, then by column
         let col = *self.sort_column();
@@ -844,6 +866,9 @@ impl qobject::Backend {
         self.as_mut().set_total_text(q(&total));
         self.as_mut().set_comment(q(&comment));
         self.as_mut().set_has_password(has_pw);
+        if self.filter().to_string() != filter {
+            self.as_mut().set_filter(q(&filter));
+        }
         self.as_mut().publish_tabs();
     }
 
@@ -2579,6 +2604,14 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    /// Narrows the current list to names matching `text` ("" shows everything).
+    pub fn apply_filter(mut self: Pin<&mut Self>, text: &QString) {
+        let loc = self.location().to_string();
+        self.as_mut().st().filter_loc = loc;
+        self.as_mut().set_filter(text.clone());
+        self.rebuild();
     }
 
     pub fn log_path(&self) -> QString {
