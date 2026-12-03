@@ -241,6 +241,31 @@ pub fn cleanup_temp() {
     }
 }
 
+/// Newest modification time of any file under `paths` (folders are walked; symlinks skipped).
+pub fn newest_mtime(paths: &[PathBuf]) -> Option<std::time::SystemTime> {
+    fn walk(p: &Path, best: &mut Option<std::time::SystemTime>) {
+        let Ok(md) = std::fs::symlink_metadata(p) else { return };
+        if md.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                for e in rd.flatten() {
+                    walk(&e.path(), best);
+                }
+            }
+        } else if md.is_file() {
+            if let Ok(t) = md.modified() {
+                if best.map(|b| t > b).unwrap_or(true) {
+                    *best = Some(t);
+                }
+            }
+        }
+    }
+    let mut best = None;
+    for p in paths {
+        walk(p, &mut best);
+    }
+    best
+}
+
 /// Bytes available to unprivileged users on the filesystem holding `p`.
 pub fn free_space(p: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;

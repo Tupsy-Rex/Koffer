@@ -340,6 +340,7 @@ pub struct BackendRust {
 impl Default for BackendRust {
     fn default() -> Self {
         let settings = load_settings();
+        ops::set_backup(settings["backupArchives"].as_bool().unwrap_or(false));
         let show_hidden = settings["showHidden"].as_bool().unwrap_or(false);
         let flat_view = settings["flatView"].as_bool().unwrap_or(false);
         BackendRust {
@@ -380,7 +381,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false
     });
     if !v.is_object() {
         v = json!({});
@@ -2150,6 +2151,7 @@ impl qobject::Backend {
                 store_settings(&st.settings);
             }
         }
+        ops::set_backup(self.rust().st.settings["backupArchives"].as_bool().unwrap_or(false));
         let (h, f) = {
             let s = &self.rust().st.settings;
             (s["showHidden"].as_bool().unwrap_or(false), s["flatView"].as_bool().unwrap_or(false))

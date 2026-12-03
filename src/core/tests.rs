@@ -277,3 +277,43 @@ fn volume_sets_open_from_any_part_and_join() {
     assert_eq!(ops::first_volume(&d.join("plain.zip")), d.join("plain.zip"));
 }
 
+fn set_mtime(p: &Path, secs_ago: u64) -> std::time::SystemTime {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+    fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+    fs::metadata(p).unwrap().modified().unwrap()
+}
+
+#[test]
+fn archive_time_options() {
+    let d = fixture();
+    let newest = set_mtime(&d.join("src/a.txt"), 3600);
+    set_mtime(&d.join("src/sub/b.txt"), 7200);
+    let ctx = Ctx::silent(Choice::Yes);
+    let mk = |name: &str, items: &[&str], t: u8| {
+        ops::add(&ctx, &AddSpec { archive: d.join(name).to_string_lossy().into(), format: "zip".into(), level: 3, base_dir: d.join("src").to_string_lossy().into(), items: items.iter().map(|s| s.to_string()).collect(), archive_time: t, ..Default::default() }).unwrap();
+        fs::metadata(d.join(name)).unwrap().modified().unwrap()
+    };
+    assert_eq!(mk("newest.zip", &["a.txt", "sub"], 1), newest, "archive gets the newest file's time");
+    let now_ish = mk("now.zip", &["a.txt"], 0);
+    assert!(now_ish > newest, "default: current time");
+    // keep original: age the archive, add to it, time stays
+    let old = set_mtime(&d.join("now.zip"), 86400);
+    assert_eq!(mk("now.zip", &["sub"], 2), old, "adding with 'keep original' keeps the archive's time");
+}
+
+#[test]
+fn backup_before_modifying() {
+    let d = fixture();
+    let zip = add(&d, "bk.zip", "zip", &["a.txt", "sub"], "", "");
+    let ctx = Ctx::silent(Choice::Yes);
+    ops::set_backup(true);
+    let mut o = ops::open(&ctx, &zip).unwrap();
+    let r = ops::delete(&ctx, &mut o, &["a.txt".into()]);
+    ops::set_backup(false);
+    r.unwrap();
+    let bak = ops::backup_path(&zip);
+    assert!(bak.ends_with("bk.zip.bak"));
+    assert!(ops::open(&ctx, &bak).unwrap().index.get("a.txt").is_some(), "the backup still has the deleted entry");
+    assert!(ops::open(&ctx, &zip).unwrap().index.get("a.txt").is_none());
+}
+

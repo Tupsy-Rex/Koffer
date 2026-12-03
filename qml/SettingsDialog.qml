@@ -25,6 +25,7 @@ DialogWindow {
         tray.checked = s.trayProgress !== false
         wallet.checked = !!s.kwallet
         safety.checked = s.safetyChecks !== false
+        backup.checked = !!s.backupArchives
         hidden.checked = !!s.showHidden
         flat.checked = !!s.flatView
         tabs.currentIndex = 0
@@ -63,6 +64,7 @@ DialogWindow {
             CheckBox { id: tray; text: qsTr("Show progress of long operations in the system &tray") }
             CheckBox { id: wallet; text: qsTr("Fill in archive passwords saved in &KWallet") }
             CheckBox { id: safety; text: qsTr("&Warn before extracting archives that look unsafe") }
+            CheckBox { id: backup; text: qsTr("Keep a &backup copy (name.bak) before changing an archive") }
             Item { Layout.fillHeight: true }
         }
     }
@@ -75,7 +77,7 @@ DialogWindow {
                 dlg.backendRef.saveSettings(JSON.stringify({
                     defaultFormat: dlg.formats[fmt.currentIndex] ? dlg.formats[fmt.currentIndex].id : "7z",
                     defaultLevel: level.currentIndex, extractToSubfolder: sub.checked, openAfterExtract: openAfter.checked,
-                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked
+                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked, backupArchives: backup.checked
                 }))
                 dlg.accept()
             }

@@ -106,6 +106,7 @@ DialogWindow {
         recovery.checked = false
         filesArea.text = (data.items || []).join("\n")
         excludes.text = ""
+        archTime.currentIndex = 0
         tabs.currentIndex = 0
         loadProfiles()
         profileBox.currentIndex = 0
@@ -122,7 +123,7 @@ DialogWindow {
             lock: lock.checked && fmt.lock, recovery: recovery.checked && fmt.recovery,
             password: fmt.password ? password : "", encryptNames: encryptNames && fmt.encryptNames, zipLegacy: zipLegacy,
             volume: fmt.volumes ? volume.editText : "", excludes: excludes.text,
-            baseDir: d.baseDir || "", items: items, prefix: d.prefix || ""
+            baseDir: d.baseDir || "", items: items, prefix: d.prefix || "", archiveTime: archTime.currentIndex
         }
     }
 
@@ -259,6 +260,18 @@ DialogWindow {
                 Layout.fillWidth: true
                 ColumnLayout {
                     CheckBox { id: background; text: qsTr("&Background archiving (lower priority)") }
+                }
+            }
+            GroupBox {
+                title: qsTr("Archive time")
+                Layout.fillWidth: true
+                ColumnLayout {
+                    id: archTime
+                    property int currentIndex: 0
+                    ButtonGroup { id: timeGroup }
+                    RadioButton { text: qsTr("&Current time"); ButtonGroup.group: timeGroup; checked: archTime.currentIndex === 0; onClicked: archTime.currentIndex = 0 }
+                    RadioButton { text: qsTr("&Newest file's time"); ButtonGroup.group: timeGroup; checked: archTime.currentIndex === 1; onClicked: archTime.currentIndex = 1 }
+                    RadioButton { text: qsTr("&Keep the original time (adding to an existing archive)"); ButtonGroup.group: timeGroup; checked: archTime.currentIndex === 2; onClicked: archTime.currentIndex = 2 }
                 }
             }
             GroupBox {

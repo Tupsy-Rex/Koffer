@@ -581,6 +581,9 @@ pub struct AddSpec {
     pub base_dir: String,
     pub items: Vec<String>,
     pub prefix: String,
+    /// 0 = current time, 1 = newest file's time, 2 = keep the original time (existing archives)
+    #[serde(rename = "archiveTime")]
+    pub archive_time: u8,
 }
 
 fn seven_update_switch(update: u8) -> Option<&'static str> {
@@ -619,6 +622,10 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     }
     if s.items.is_empty() {
         return Err(OpError::Failed("No files to add".into()));
+    }
+    let original_time = std::fs::metadata(&archive).and_then(|m| m.modified()).ok();
+    if original_time.is_some() {
+        backup_before_modify(&archive)?;
     }
     let level = s.level.min(5);
     let excludes = util::split_masks(&s.excludes);
@@ -744,6 +751,16 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
             return Err(OpError::Failed("Errors were found while testing the new archive. Source files were not deleted.".into()));
         }
     }
+    let wanted_time = match s.archive_time {
+        1 => util::newest_mtime(&s.items.iter().map(|i| base.join(i)).collect::<Vec<_>>()),
+        2 => original_time,
+        _ => None,
+    };
+    if let (Some(t), 0) = (wanted_time, volume) {
+        if let Err(e) = std::fs::File::options().write(true).open(&archive).and_then(|f| f.set_modified(t)) {
+            ctx.msg(format!("Cannot set the archive time: {e}"));
+        }
+    }
     if s.delete_after {
         for it in &s.items {
             let p = base.join(it);
@@ -751,6 +768,24 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
                 ctx.msg(format!("Cannot delete {}", p.display()));
             }
         }
+    }
+    Ok(())
+}
+
+static BACKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// When on, every change to an existing archive is preceded by a copy to "<name>.bak".
+pub fn set_backup(on: bool) {
+    BACKUP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn backup_path(path: &Path) -> PathBuf {
+    path.with_file_name(format!("{}.bak", util::file_name_of(path)))
+}
+
+fn backup_before_modify(path: &Path) -> OpResult<()> {
+    if BACKUP.load(std::sync::atomic::Ordering::Relaxed) && path.is_file() {
+        std::fs::copy(path, backup_path(path)).map_err(|e| OpError::Failed(format!("Cannot make a backup of {}: {e}", path.display())))?;
     }
     Ok(())
 }
@@ -884,6 +919,7 @@ fn zip_eocd(f: &mut std::fs::File) -> OpResult<(u64, u64)> {
 
 /// Sets (or clears, with "") the archive comment. ZIP is edited in place; RAR uses `rar c`.
 pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
+    backup_before_modify(path)?;
     match format_id_for(path) {
         Some("zip") => {
             use std::io::{Seek, SeekFrom, Write};
@@ -1021,6 +1057,9 @@ fn not_modifiable(arc: &Opened) -> OpError {
 }
 
 pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
+    if writer_for(&arc.path) != Tool::None {
+        backup_before_modify(&arc.path)?;
+    }
     match writer_for(&arc.path) {
         Tool::Tar => {
             let comp = tarfmt::comp_for(&arc.path).unwrap_or(Comp::None);
@@ -1084,6 +1123,9 @@ pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
 }
 
 pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
+    if writer_for(&arc.path) != Tool::None {
+        backup_before_modify(&arc.path)?;
+    }
     let from = normalize(from);
     let to = normalize(to);
     if arc.index.get(&to).is_some() {
