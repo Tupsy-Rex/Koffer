@@ -219,6 +219,8 @@ pub mod qobject {
         #[qinvokable]
         fn undo_info(self: &Backend) -> QString;
         #[qinvokable]
+        fn user_guide(self: &Backend) -> QString;
+        #[qinvokable]
         fn start_undo(self: Pin<&mut Backend>);
         #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
@@ -2660,6 +2662,11 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    /// The user guide (Markdown), built into the binary.
+    pub fn user_guide(&self) -> QString {
+        q(include_str!("../docs/user-guide.md"))
     }
 
     /// The archive change that Ctrl+Z would undo: {label, archive, time}, or {} when there is none.

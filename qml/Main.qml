@@ -440,6 +440,7 @@ ApplicationWindow {
         }
         Menu {
             title: qsTr("&Help")
+            MenuItem { text: qsTr("&User guide") + "\tF1"; icon.name: "help-contents"; onTriggered: guideWindow.open() }
             MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "koffer.log" }) }
             MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
             MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText("About Koffer", "Koffer 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
@@ -847,6 +848,8 @@ ApplicationWindow {
     ChecksumDialog { id: checksumDialog; backendRef: backend }
     CompareDialog { id: compareDialog }
     JobsWindow { id: jobsWindow; backendRef: backend }
+    GuideWindow { id: guideWindow; backendRef: backend }
+    Shortcut { sequence: "F1"; onActivated: guideWindow.open() }
     readonly property int jobCount: { try { return JSON.parse(backend.jobs).length } catch (e) { return 0 } }
     ConvertDialog {
         id: convertDialog
@@ -1406,6 +1409,9 @@ ApplicationWindow {
                           "second heavy job waits in the queue, the light job starts at once (" + states + ")")
                     jobsWindow.open()
                     check(jobsWindow.visible, "Jobs window opens")
+                    guideWindow.open()
+                    check(guideWindow.visible && backend.userGuide().indexOf("# Koffer user guide") === 0, "F1 opens the built-in user guide")
+                    guideWindow.close()
                     return true
                 },
                 function () {

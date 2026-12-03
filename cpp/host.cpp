@@ -33,7 +33,7 @@ int32_t koffer_run(bool headless)
     QApplication::setOrganizationName(QStringLiteral("Koffer"));
     QApplication::setDesktopFileName(QStringLiteral("org.koffer.Koffer"));
     QApplication app(argc, argv);
-    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("package-x-generic")));
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("org.koffer.Koffer"), QIcon::fromTheme(QStringLiteral("package-x-generic"))));
     // Translations: koffer_<locale>.qm from KOFFER_TRANSLATIONS, the user's data dir, or the install prefix.
     auto *translator = new QTranslator(&app);
     QStringList dirs;

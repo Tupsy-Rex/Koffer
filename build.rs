@@ -23,10 +23,12 @@ fn main() {
         "qml/CompareDialog.qml",
         "qml/ConvertDialog.qml",
         "qml/JobsWindow.qml",
+        "qml/GuideWindow.qml",
     ];
     for f in qml {
         println!("cargo:rerun-if-changed={f}");
     }
+    println!("cargo:rerun-if-changed=docs/user-guide.md");
     println!("cargo:rerun-if-changed=cpp/host.cpp");
     println!("cargo:rerun-if-changed=cpp/host.h");
     // Optional: KWindowSystem lets the frosted-window setting ask KWin to blur behind Koffer.

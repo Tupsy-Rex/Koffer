@@ -27,5 +27,5 @@ Exec=koffer --extract-subdir %F
 
 [Desktop Action test]
 Name=Open in Koffer
-Icon=package-x-generic
+Icon=org.koffer.Koffer
 Exec=koffer %f
