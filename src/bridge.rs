@@ -202,6 +202,8 @@ pub mod qobject {
         #[qinvokable]
         fn is_archive_name(self: &Backend, name: &QString) -> bool;
         #[qinvokable]
+        fn log_path(self: &Backend) -> QString;
+        #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
     }
 
@@ -1061,6 +1063,7 @@ impl qobject::Backend {
     fn finish_job(mut self: Pin<&mut Self>, id: u64, kind: &str, out: Outcome, msgs: Vec<String>) {
         let mut out = out;
         let origin = self.rust().st.jobs.iter().find(|j| j.id == id).map(|j| j.tab).unwrap_or_else(|| self.rust().st.tab_id());
+        let job_title = self.rust().st.jobs.iter().find(|j| j.id == id).map(|j| j.title.clone()).unwrap_or_default();
         let slot = {
             let st = self.as_mut().st();
             if st.asking == Some(id) {
@@ -1153,6 +1156,9 @@ impl qobject::Backend {
         let data = if out.data.is_empty() { serde_json::to_string(&msgs).unwrap_or_default() } else { out.data };
         let message = if !out.ok && out.message.is_empty() { "Operation failed".to_string() } else { out.message };
         let message = if !msgs.is_empty() && out.ok && message.is_empty() { String::new() } else { message };
+        if !matches!(kind, "view" | "external" | "info" | "reload") {
+            crate::core::log::record("gui", kind, &job_title, out.ok, &message, &msgs);
+        }
         // start what was waiting before telling QML, so `busy` stays true when more work follows
         self.as_mut().pump();
         self.as_mut().update_focus();
@@ -2560,6 +2566,14 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn log_path(&self) -> QString {
+        let p = crate::core::log::path();
+        if !p.exists() {
+            let _ = crate::core::log::append_to(&p, "gui", "log", "Log created", true, "", &[]);
+        }
+        q(p.to_string_lossy())
     }
 
     pub fn wallet_ok(&self) -> bool {

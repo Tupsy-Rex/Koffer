@@ -29,6 +29,8 @@ d = sys.argv[1]
 def t(name, cmd):
     s = time.time(); r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f"BENCH {name} {int((time.time()-s)*1000)}" + ("" if r.returncode == 0 else f" FAILED({r.returncode})"))
+import os
+os.environ["XDG_STATE_HOME"] = d + "/state"
 q = "./target/release/qrar"
 t("cli_list_flat_zip", [q, "l", f"{d}/flat.zip"])
 t("cli_test_flat_zip", [q, "t", "-q", f"{d}/flat.zip"])
@@ -36,7 +38,7 @@ t("cli_extract_flat_zip", [q, "x", "-q", "-y", f"{d}/flat.zip", f"{d}/x1"])
 t("cli_list_tree_tgz", [q, "l", f"{d}/tree.tar.gz"])
 t("cli_extract_tree_tgz", [q, "x", "-q", "-y", f"{d}/tree.tar.gz", f"{d}/x2"])
 PY
-QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" \
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
     timeout 600 ./target/release/qrar --bench "$DIR" 2>&1 | sed -n 's/^qml: //p' >>"$LOG" || true
 cat "$LOG"
 if [ "${1:-}" = "--check" ]; then

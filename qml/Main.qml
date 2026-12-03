@@ -411,6 +411,7 @@ ApplicationWindow {
         }
         Menu {
             title: qsTr("&Help")
+            MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "qrar.log" }) }
             MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
             MenuItem { text: qsTr("&About QRAR"); icon.name: "help-about"; onTriggered: messages.showText("About QRAR", "QRAR 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
         }

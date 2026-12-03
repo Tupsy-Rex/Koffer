@@ -19,7 +19,7 @@ printf '[Desktop Entry]\nType=Application\nExec=true\n' > "$DIR/riskysrc/Invoice
 rm -rf "$DIR/riskysrc"
 LOG="$DIR/log.txt"
 status=0
-QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" \
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
     timeout 90 ./target/release/qrar --selftest "$DIR" >"$LOG" 2>&1 || status=$?
 grep -v 'portal' "$LOG" || true
 if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read property|Required property|Binding loop' "$LOG" >/dev/null; then

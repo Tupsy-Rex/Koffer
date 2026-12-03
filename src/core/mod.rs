@@ -1,6 +1,7 @@
 pub mod entry;
 pub mod compare;
 pub mod hashing;
+pub mod log;
 pub mod job;
 pub mod ops;
 pub mod search;

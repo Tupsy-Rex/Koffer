@@ -276,6 +276,12 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
         }
     };
     let _ = out.flush();
+    crate::core::log::record("cli", cmd, &archive.to_string_lossy(), code == 0, match code {
+        0 => "",
+        1 => "problems found",
+        3 => "cancelled",
+        _ => "failed",
+    }, &ctx.messages());
     code
 }
 
