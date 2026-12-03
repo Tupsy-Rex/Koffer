@@ -13,7 +13,8 @@ Effort: **S** = an evening, **M** = a few days, **L** = a week or more.
 - ✅ **Comfort and safety:** 1.2 edit comments, 1.6 volume sets, 1.8 list/icon views, 2.6 safety checks, 2.9 content search
 - ✅ **Scripting and data safety:** 2.16 scriptable CLI, 1.7 archive time options, 1.9 backup before modifying, AppStream metadata, portal warning fixed by the installed desktop entry
 - ⏸ **Blocked here:** 2.13 mount as folder (needs fuse-archive or archivemount, not in the configured repos), 2.4 Flatpak manifest (needs flatpak-builder to test)
-- ⏭ **Next:** 2.14 job queue, 2.15 tabs, 3.1 Rust ZIP engine, 3.2 multithreaded tar.zst/xz, 3.4 packaging (AUR PKGBUILD)
+- ✅ **Engine and workflow:** 3.2 multithreaded tar.zst/xz (~9× faster), 2.14 job queue, 2.15 tabs, 3.1 built-in ZIP reader (writing still uses 7-Zip)
+- ⏭ **Next:** 3.4 AUR PKGBUILD, 2.17 watch folders, 3.3 benchmark page, 3.5 app icon and user guide
 
 ---
 

@@ -317,3 +317,48 @@ fn backup_before_modifying() {
     assert!(ops::open(&ctx, &zip).unwrap().index.get("a.txt").is_none());
 }
 
+#[test]
+fn builtin_zip_reader_matches_7zip_and_falls_back() {
+    use super::{sevenzip, zipfmt};
+    let d = fixture();
+    fs::create_dir_all(d.join("src/empty dir")).unwrap();
+    fs::write(d.join("src/ünïcode ñame.txt"), "unicode").unwrap();
+    let zip = add(&d, "z.zip", "zip", &["a.txt", "sub", "empty dir", "ünïcode ñame.txt"], "", "");
+    // listing: built-in reader and 7-Zip agree on paths, sizes and CRCs
+    let (mine, _) = zipfmt::list(&zip).unwrap();
+    let ctx = Ctx::silent(Choice::Yes);
+    let (theirs, _) = sevenzip::list(&ctx, util::seven_zip().unwrap(), &zip, None).unwrap();
+    let key = |v: &Vec<super::entry::Entry>| {
+        let mut k: Vec<(String, bool, u64, String)> = v.iter().map(|e| (super::entry::normalize(&e.path), e.is_dir, e.size, e.crc.to_uppercase())).collect();
+        k.sort();
+        k
+    };
+    assert_eq!(key(&mine), key(&theirs));
+    // extraction and test through the built-in reader
+    let mut o = ops::open(&ctx, &zip).unwrap();
+    assert!(ops::test(&ctx, &mut o, &[]).unwrap());
+    let out = d.join("zout");
+    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false, safety: false };
+    ops::extract(&ctx, &mut o, &[], "", &opts).unwrap();
+    assert_eq!(fs::read_to_string(out.join("ünïcode ñame.txt")).unwrap(), "unicode");
+    assert!(out.join("empty dir").is_dir());
+    // a damaged entry is caught by the CRC check
+    let mut bytes = fs::read(&zip).unwrap();
+    let pos = bytes.windows(5).position(|w| w == b"hello").expect("stored data");
+    bytes[pos] = b'J';
+    fs::write(d.join("bad.zip"), bytes).unwrap();
+    let mut bad = ops::open(&ctx, &d.join("bad.zip")).unwrap();
+    let silent = Ctx::silent(Choice::Yes);
+    assert!(!ops::test(&silent, &mut bad, &[]).unwrap(), "CRC mismatch is reported");
+    // encrypted entries: listed by the built-in reader, extracted by 7-Zip with the password
+    let enc = add(&d, "e.zip", "zip", &["a.txt"], "", "pw1");
+    let (list, _) = zipfmt::list(&enc).unwrap();
+    assert!(list.iter().any(|e| e.encrypted));
+    let answers = std::sync::Mutex::new(vec!["pw1".to_string()]);
+    let ask = Ctx::new(Box::new(|_, _| {}), Box::new(move |_, _| answers.lock().unwrap().pop()), Box::new(|_| (Choice::Yes, None)));
+    let mut eo = ops::open(&ask, &enc).unwrap();
+    let eout = d.join("eout");
+    ops::extract(&ask, &mut eo, &[], "", &ExtractOpts { dest: eout.to_string_lossy().into(), ..opts.clone() }).unwrap();
+    assert_eq!(fs::read_to_string(eout.join("a.txt")).unwrap(), "hello");
+}
+

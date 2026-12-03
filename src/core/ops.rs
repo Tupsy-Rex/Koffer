@@ -6,6 +6,7 @@ use super::job::{Choice, Conflict, Ctx, OpError, OpResult};
 use super::sevenzip::{self, common_args, pw_arg, Run};
 use super::tarfmt::{self, Comp};
 use super::util;
+use super::zipfmt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -164,6 +165,12 @@ impl Opened {
 }
 
 pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
+    // plain ZIPs are listed by the built-in reader; anything odd goes to 7-Zip below
+    if zipfmt::handles(path) {
+        if let Ok((entries, props)) = zipfmt::list(path) {
+            return Ok(Opened { path: path.to_path_buf(), index: Index::new(entries), props, password: None });
+        }
+    }
     match reader_for(path) {
         Tool::Tar => {
             let entries = tarfmt::list(path)?;
@@ -232,6 +239,13 @@ fn write_list(lines: &[String]) -> OpResult<PathBuf> {
 /// Extracts `sel` (archive paths, empty = all) with full paths into `dest` (overwriting).
 pub fn extract_raw(ctx: &Ctx, arc: &mut Opened, sel: &[String], dest: &Path) -> OpResult<Vec<String>> {
     std::fs::create_dir_all(dest)?;
+    if zipfmt::handles(&arc.path) {
+        match zipfmt::extract(ctx, &arc.path, dest, sel) {
+            Ok(()) => return Ok(ctx.messages()),
+            Err(Ok(e)) => return Err(e),
+            Err(Err(_fallback)) => {} // encrypted or unsupported: let 7-Zip do it
+        }
+    }
     match reader_for(&arc.path) {
         Tool::Tar => {
             tarfmt::extract(ctx, &arc.path, dest, sel)?;
@@ -522,6 +536,13 @@ pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<Pat
 /// Tests archive integrity of `sel` (archive paths; empty = everything).
 /// Problems are reported through `ctx.msg`; returns Ok(true) when clean.
 pub fn test(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<bool> {
+    if zipfmt::handles(&arc.path) {
+        match zipfmt::test(ctx, &arc.path, sel) {
+            Ok(clean) => return Ok(clean),
+            Err(Ok(e)) => return Err(e),
+            Err(Err(_fallback)) => {}
+        }
+    }
     match reader_for(&arc.path) {
         Tool::Tar => {
             tarfmt::test(ctx, &arc.path, sel)?;
