@@ -134,6 +134,8 @@ pub mod qobject {
         #[qinvokable]
         fn start_verify(self: Pin<&mut Backend>, manifest: &QString);
         #[qinvokable]
+        fn start_compare(self: Pin<&mut Backend>, names: &QString, other: &QString);
+        #[qinvokable]
         fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
         #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
@@ -219,6 +221,7 @@ pub mod qobject {
 }
 
 use crate::core::entry::{self, Index};
+use crate::core::compare::{self, Side};
 use crate::core::hashing;
 use crate::core::job::{Choice, Conflict, Ctx, OpError};
 use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
@@ -1750,6 +1753,47 @@ impl qobject::Backend {
         self.spawn_job("checksums", "Calculating checksums".into(), "Calculating checksums".into(), move |ctx| match hashing::hash_tree(ctx, &base, &names) {
             Ok(rows) => Outcome { ok: true, data: json!({"base": base.to_string_lossy(), "rows": rows}).to_string(), ..Default::default() },
             Err(e) => fail(e),
+        });
+    }
+
+    /// Compares the open archive (current folder), or the selected archive, with `other`: a folder
+    /// or another archive. Result: job "compare" with {left, right, rows}.
+    pub fn start_compare(mut self: Pin<&mut Self>, names: &QString, other: &QString) {
+        let names = names_of(names);
+        let other = expand(&other.to_string());
+        let left_arc: Option<(Opened, String)> = self.top().map(|lv| (lv.arc.clone(), lv.dir.clone()));
+        let left_path = if left_arc.is_none() {
+            match names.first() {
+                Some(n) if names.len() == 1 && util::looks_like_archive(n) => Some(self.resolve_fs(n)),
+                _ => {
+                    self.as_mut().error(q("Open an archive, or select one archive, to compare it."));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        self.spawn_job("compare", "Comparing".into(), format!("Comparing with {}", util::file_name_of(&other)), move |ctx| {
+            let left = match (left_arc, left_path) {
+                (Some((a, dir)), _) => Side::Archive(Box::new(a), dir),
+                (None, Some(p)) => match ops::open(ctx, &p) {
+                    Ok(a) => Side::Archive(Box::new(a), String::new()),
+                    Err(e) => return fail(e),
+                },
+                _ => return fail(OpError::Cancelled),
+            };
+            let right = if other.is_dir() {
+                Side::Folder(other.clone())
+            } else {
+                match ops::open(ctx, &other) {
+                    Ok(a) => Side::Archive(Box::new(a), String::new()),
+                    Err(e) => return fail(e),
+                }
+            };
+            match compare::compare(ctx, &left, &right) {
+                Ok(rows) => Outcome { ok: true, data: json!({"left": left.label(), "right": right.label(), "rows": rows}).to_string(), ..Default::default() },
+                Err(e) => fail(e),
+            }
         });
     }
 

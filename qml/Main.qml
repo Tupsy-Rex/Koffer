@@ -161,6 +161,8 @@ ApplicationWindow {
             if (ok) Qt.openUrlExternally(parseOr(data, {}).url)
         } else if (kind === "info") {
             if (ok) { infoDialog.show(parseOr(data, {})); return }
+        } else if (kind === "compare") {
+            if (ok) { compareDialog.show(parseOr(data, {})); return }
         } else if (kind === "checksums") {
             if (ok) { checksumDialog.show(parseOr(data, {})); return }
         } else if (kind === "verify") {
@@ -231,6 +233,8 @@ ApplicationWindow {
     Action { id: actAddFav; text: qsTr("&Add to favorites..."); icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
     Action { id: actChecksums; text: qsTr("Calculate &checksums"); icon.name: "document-edit-sign"; shortcut: "Alt+K"; onTriggered: backend.startChecksums(root.sel()) }
     Action { id: actVerify; text: qsTr("&Verify checksum file..."); icon.name: "document-edit-verify"; onTriggered: verifyPicker.open() }
+    Action { id: actCompareFolder; text: qsTr("Compare with &folder..."); icon.name: "kompare"; onTriggered: compareFolderPicker.open() }
+    Action { id: actCompareArchive; text: qsTr("Compare with &archive..."); icon.name: "kompare"; onTriggered: compareArchivePicker.open() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
@@ -277,6 +281,9 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actChecksums }
             MenuItem { action: actVerify }
+            MenuSeparator {}
+            MenuItem { action: actCompareFolder }
+            MenuItem { action: actCompareArchive }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
@@ -584,6 +591,17 @@ ApplicationWindow {
         nameFilters: ["Archives (*.7z *.zip *.rar *.tar *.gz *.tgz *.bz2 *.tbz2 *.xz *.txz *.zst *.tzst *.cab *.iso *.jar *.wim *.cpio *.arj *.lzh *.001)", "All files (*)"]
         onAccepted: backend.navigate(selectedFile.toString())
     }
+    FolderDialog {
+        id: compareFolderPicker
+        title: qsTr("Compare with folder")
+        onAccepted: backend.startCompare(root.sel(), selectedFolder.toString())
+    }
+    FileDialog {
+        id: compareArchivePicker
+        title: qsTr("Compare with archive")
+        nameFilters: openArchivePicker.nameFilters
+        onAccepted: backend.startCompare(root.sel(), selectedFile.toString())
+    }
     FileDialog {
         id: verifyPicker
         title: qsTr("Verify checksum file")
@@ -620,6 +638,7 @@ ApplicationWindow {
     ReplaceDialog { id: replaceDialog; transientParent: null; backendRef: backend }
     InfoDialog { id: infoDialog; transientParent: root.ownerWindow; onRejected: root.finishHeadless() }
     ChecksumDialog { id: checksumDialog; backendRef: backend }
+    CompareDialog { id: compareDialog }
     FindDialog { id: findDialog; transientParent: root.ownerWindow; backendRef: backend }
     ViewerWindow { id: viewer; backendRef: backend }
     WizardDialog {
@@ -901,6 +920,15 @@ ApplicationWindow {
                     if (!jobDone) return false
                     check(jobOk && jobMessage === "All 3 files match.", "manifest verifies: " + jobMessage)
                     messages.close()
+                    resetJob()
+                    backend.startCompare('["demo.7z"]', dir + "/out")
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    var res = compareDialog.result.rows || []
+                    check(jobOk && res.length === 3 && compareDialog.rows.length === 0, "demo.7z matches its extracted copy (" + res.length + " files, " + compareDialog.rows.length + " differences)")
+                    compareDialog.close()
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true

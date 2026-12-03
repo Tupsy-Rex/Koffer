@@ -20,6 +20,7 @@ fn main() {
         "qml/FavoritesDialog.qml",
         "qml/TextPrompt.qml",
         "qml/ChecksumDialog.qml",
+        "qml/CompareDialog.qml",
     ];
     for f in qml {
         println!("cargo:rerun-if-changed={f}");
