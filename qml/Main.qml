@@ -265,6 +265,17 @@ ApplicationWindow {
             if (n > 0) backend.startProtect(root.sel(), n)
         })
     }
+    Action {
+        id: actComment
+        text: qsTr("Add archive co&mment...")
+        icon.name: "document-edit"
+        shortcut: "Alt+M"
+        onTriggered: {
+            if (!backend.inArchive) messages.showText("QRAR", qsTr("Open a ZIP or RAR archive first."), false)
+            else if (!backend.commentSupported()) messages.showText("QRAR", qsTr("This archive format cannot store a comment. ZIP and RAR archives can (RAR needs the 'rar' tool)."), false)
+            else commentDialog.edit(backend.comment)
+        }
+    }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
@@ -303,6 +314,7 @@ ApplicationWindow {
         MenuItem { action: actExtractSmart }
             MenuItem { action: actExtractSmart }
             MenuItem { action: actInfo; text: qsTr("Show information") }
+            MenuItem { action: actComment }
         }
         Menu {
             title: qsTr("Tool&s")
@@ -736,6 +748,29 @@ ApplicationWindow {
     }
 
     DialogWindow {
+        id: commentDialog
+        transientParent: root.ownerWindow
+        title: qsTr("Archive comment")
+        width: 520
+        height: 360
+        function edit(text) {
+            commentArea.text = text
+            open()
+            commentArea.forceActiveFocus()
+        }
+        Label { text: qsTr("Comment (leave empty to remove it)") }
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            TextArea { id: commentArea; font.family: "monospace"; wrapMode: Text.NoWrap }
+        }
+        buttons: [
+            Button { text: qsTr("OK"); highlighted: true; onClicked: { commentDialog.accept(); backend.startSetComment(commentArea.text) } },
+            Button { text: qsTr("Cancel"); onClicked: commentDialog.close() }
+        ]
+    }
+
+    DialogWindow {
         id: tempPrompt
         transientParent: root.ownerWindow
         title: qsTr("File modified")
@@ -997,6 +1032,27 @@ ApplicationWindow {
                     var inArc = r.filter(function (x) { return x.archive === dir + "/demo.7z" && x.inner === "docs/sub/notes.md" })
                     var onDisk = r.filter(function (x) { return x.path === dir + "/docs/sub/notes.md" })
                     check(jobOk && inArc.length === 1 && onDisk.length === 1, "regex search finds notes.md on disk and inside demo.7z (" + r.length + " results)")
+                    root.activate("demo.zip")
+                    return true
+                },
+                function () {
+                    if (!backend.inArchive || backend.busy) return false
+                    check(backend.commentSupported(), "ZIP archives accept comments")
+                    commentDialog.edit("")
+                    check(commentDialog.visible, "Comment dialog opens")
+                    commentDialog.close()
+                    resetJob()
+                    backend.startSetComment("Line one\nLine two")
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && backend.comment === "Line one\nLine two", "a two-line comment is saved and shown: " + JSON.stringify(backend.comment))
+                    backend.goUp()
+                    return true
+                },
+                function () {
+                    if (backend.inArchive) return false
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true

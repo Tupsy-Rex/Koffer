@@ -142,6 +142,10 @@ pub mod qobject {
         #[qinvokable]
         fn start_protect(self: Pin<&mut Backend>, names: &QString, redundancy: i32);
         #[qinvokable]
+        fn comment_supported(self: &Backend) -> bool;
+        #[qinvokable]
+        fn start_set_comment(self: Pin<&mut Backend>, text: &QString);
+        #[qinvokable]
         fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
         #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
@@ -1893,6 +1897,28 @@ impl qobject::Backend {
                 ..Default::default()
             },
             Err(e) => fail(e),
+        });
+    }
+
+    /// True when the open archive is a real file whose format can store a comment QRAR can write.
+    pub fn comment_supported(&self) -> bool {
+        self.top().map(|lv| !lv.arc.path.starts_with(util::temp_root()) && ops::comment_supported(&lv.arc.path)).unwrap_or(false)
+    }
+
+    /// Sets the open archive's comment ("" clears it), then reloads the listing. Job "comment".
+    pub fn start_set_comment(mut self: Pin<&mut Self>, text: &QString) {
+        let Some(lv) = self.top() else { return };
+        if !self.comment_supported() {
+            self.as_mut().error(q("This archive format cannot store a comment. ZIP and RAR archives can."));
+            return;
+        }
+        let (path, pw) = (lv.arc.path.clone(), lv.arc.password.clone());
+        let text = text.to_string();
+        self.spawn_job("comment", "Archive comment".into(), format!("Updating the comment of {}", util::file_name_of(&path)), move |ctx| {
+            if let Err(e) = ops::set_comment(ctx, &path, &text) {
+                return fail(e);
+            }
+            Self::reload_outcome(ctx, &path, pw, String::new())
         });
     }
 

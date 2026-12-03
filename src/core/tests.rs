@@ -224,3 +224,24 @@ fn safety_report_flags_dangerous_archives() {
     assert!(d.join("sout/Invoice.pdf.desktop").exists());
 }
 
+#[test]
+fn zip_comment_set_and_clear() {
+    let d = fixture();
+    let zip = add(&d, "cm.zip", "zip", &["a.txt", "sub"], "", "");
+    let ctx = Ctx::silent(Choice::Yes);
+    assert!(ops::comment_supported(&zip));
+    ops::set_comment(&ctx, &zip, "First line\nSecond line").unwrap();
+    let mut o = ops::open(&ctx, &zip).unwrap();
+    assert_eq!(o.props.comment, "First line\nSecond line");
+    assert!(ops::test(&ctx, &mut o, &[]).unwrap(), "archive still valid after adding a comment");
+    ops::set_comment(&ctx, &zip, "short").unwrap();
+    assert_eq!(ops::open(&ctx, &zip).unwrap().props.comment, "short", "replacing a longer comment truncates correctly");
+    ops::set_comment(&ctx, &zip, "").unwrap();
+    let mut o = ops::open(&ctx, &zip).unwrap();
+    assert_eq!(o.props.comment, "");
+    assert!(ops::test(&ctx, &mut o, &[]).unwrap());
+    let seven = add(&d, "cm.7z", "7z", &["a.txt"], "", "");
+    assert!(!ops::comment_supported(&seven));
+    assert!(ops::set_comment(&ctx, &seven, "x").is_err());
+}
+

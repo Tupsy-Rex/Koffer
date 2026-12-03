@@ -284,7 +284,7 @@ pub fn parse_listing(text: &str) -> (Vec<Entry>, Props) {
     let props = Props {
         kind: props_map.get("Type").cloned().unwrap_or_default(),
         method: props_map.get("Method").cloned().unwrap_or_default(),
-        comment: props_map.get("Comment").cloned().unwrap_or_default().trim().to_string(),
+        comment: unwrap_comment(props_map.get("Comment").map(String::as_str).unwrap_or("")),
         physical_size: props_map.get("Physical Size").and_then(|v| v.parse().ok()),
         solid: flag(&props_map, "Solid"),
         headers_encrypted: false,
@@ -294,6 +294,15 @@ pub fn parse_listing(text: &str) -> (Vec<Entry>, Props) {
         recovery: chars.contains("Recovery"),
     };
     (entries, props)
+}
+
+/// 7-Zip prints multi-line comments as "{", the lines, "}".
+fn unwrap_comment(raw: &str) -> String {
+    let t = raw.trim();
+    match t.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        Some(inner) if t.contains('\n') => inner.trim_matches('\n').to_string(),
+        _ => t.to_string(),
+    }
 }
 
 pub fn list(ctx: &Ctx, exe: &Path, archive: &Path, pw: Option<&str>) -> OpResult<(Vec<Entry>, Props)> {
@@ -322,6 +331,9 @@ mod tests {
         assert_eq!(parse_progress("  0%"), Some((0, String::new())));
         assert_eq!(parse_progress("100% 3 + a b.txt"), Some((100, "a b.txt".into())));
         assert_eq!(parse_progress("Path = x"), None);
+        assert_eq!(unwrap_comment("{\nline 1\nline 2\n}"), "line 1\nline 2");
+        assert_eq!(unwrap_comment("single"), "single");
+        assert_eq!(unwrap_comment("{braces}"), "{braces}", "a one-line comment keeps its braces");
         assert_eq!(parse_progress("Processing: 12.3%"), Some((12, String::new())));
         assert_eq!(parse_progress("Repairing: 100.0%"), Some((100, String::new())));
         assert_eq!(parse_progress("ERROR: 50%x"), None);

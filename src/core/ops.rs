@@ -853,6 +853,68 @@ fn write_sfx(ctx: &Ctx, archive: &Path, base: &Path, items: &[String], prefix: &
     Ok(())
 }
 
+/// Which archives can carry a comment QRAR is able to write.
+pub fn comment_supported(path: &Path) -> bool {
+    match format_id_for(path) {
+        Some("zip") => !is_multivolume_name(path),
+        Some("rar") => util::rar().is_some() && !is_multivolume_name(path),
+        _ => false,
+    }
+}
+
+/// Offset of a ZIP file's End Of Central Directory record (it holds the archive comment).
+fn zip_eocd(f: &mut std::fs::File) -> OpResult<(u64, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = f.metadata()?.len();
+    let tail = len.min(65535 + 22);
+    f.seek(SeekFrom::Start(len - tail))?;
+    let mut buf = vec![0u8; tail as usize];
+    f.read_exact(&mut buf)?;
+    // scan backwards for the signature whose comment length reaches exactly the end of file
+    for i in (0..buf.len().saturating_sub(21)).rev() {
+        if buf[i..i + 4] == [0x50, 0x4b, 0x05, 0x06] {
+            let clen = u16::from_le_bytes([buf[i + 20], buf[i + 21]]) as usize;
+            if i + 22 + clen == buf.len() {
+                return Ok((len - tail + i as u64, len));
+            }
+        }
+    }
+    Err(OpError::Failed("This does not look like a ZIP archive (no end of central directory found).".into()))
+}
+
+/// Sets (or clears, with "") the archive comment. ZIP is edited in place; RAR uses `rar c`.
+pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
+    match format_id_for(path) {
+        Some("zip") => {
+            use std::io::{Seek, SeekFrom, Write};
+            let bytes = comment.replace("\r\n", "\n").into_bytes();
+            if bytes.len() > 65535 {
+                return Err(OpError::Failed("ZIP comments can be at most 65,535 bytes.".into()));
+            }
+            let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+            let (eocd, _) = zip_eocd(&mut f)?;
+            f.set_len(eocd + 20)?;
+            f.seek(SeekFrom::Start(eocd + 20))?;
+            f.write_all(&(bytes.len() as u16).to_le_bytes())?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+            Ok(())
+        }
+        Some("rar") => {
+            let exe = rar_exe()?;
+            let file = util::new_temp_dir("comment").join("comment.txt");
+            std::fs::write(&file, comment)?;
+            let a = vec!["c".to_string(), "-y".into(), format!("-z{}", file.display()), "--".into(), path.to_string_lossy().to_string()];
+            let r = sevenzip::run(ctx, exe, &a, None)?;
+            if !r.ok() {
+                return Err(OpError::Failed(r.error_text("Setting the comment failed")));
+            }
+            Ok(())
+        }
+        _ => Err(OpError::Failed("This archive format cannot store a comment. ZIP and RAR archives can.".into())),
+    }
+}
+
 fn not_modifiable(arc: &Opened) -> OpError {
     let why = if format_id_for(&arc.path) == Some("rar") {
         "RAR archives can only be modified when the 'rar' command line tool is installed."
