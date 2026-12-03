@@ -703,6 +703,13 @@ ApplicationWindow {
                 function () {
                     addDialog.openWith(root.parseOr(backend.addDefaults("[]", JSON.stringify([dir + "/docs/readme.txt"])), {}))
                     check(addDialog.visible, "Add dialog opens")
+                    check(addDialog.profiles.length >= 5, "Add dialog lists the built-in profiles")
+                    check(addDialog.fixedArchive && addDialog.applyProfileByName("Send by mail") && addDialog.formatId === "7z",
+                          "adding into an open 7z: a zip profile keeps the archive's own format")
+                    addDialog.saveProfile("Self-test profile")
+                    check(addDialog.applyProfileByName("Self-test profile"), "a saved profile appears in the list")
+                    addDialog.deleteProfile("Self-test profile")
+                    check(!addDialog.applyProfileByName("Self-test profile"), "a deleted profile disappears")
                     extractDialog.openFor(["readme.txt"], root.parseOr(backend.extractDefaults('["readme.txt"]'), {}))
                     check(extractDialog.visible, "Extract dialog opens")
                     settingsDialog.openSettings()

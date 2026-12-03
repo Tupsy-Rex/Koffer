@@ -4,6 +4,12 @@ Goal: match the classic Windows archiver click for click, then go past it by usi
 
 Effort: **S** = an evening, **M** = a few days, **L** = a week or more.
 
+## Progress
+
+- ✅ **Phase 0 complete:** 0.1 list model, 0.2 CI, 0.3 UI self-test, 0.4 crash cleanup, 0.5 warnings, 0.6 translations
+- ✅ **Quick wins:** 2.5 Smart Extract Here, 1.1 test selected files, 2.2 notifications, 2.7 free-space check, 1.4 compression profiles
+- ⏭ **Next:** 2.1 Plasma job tracker, 2.3 KWallet passwords, 2.8 preview pane
+
 ---
 
 ## Phase 0: Foundations (do first)

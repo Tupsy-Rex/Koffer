@@ -21,7 +21,56 @@ DialogWindow {
 
     title: qsTr("Archive name and parameters")
     width: 620
-    height: 500
+    height: 540
+
+    // ---- compression profiles: built-in presets + user presets stored in settings.profiles ----
+    property var profiles: []
+    readonly property var builtinProfiles: [
+        { name: qsTr("Backup"), format: "7z", level: 5, dict: "", solid: true, testAfter: true, update: 1 },
+        { name: qsTr("Send by mail"), format: "zip", level: 3, dict: "", solid: false, testAfter: false, update: 0 },
+        { name: qsTr("Fast"), format: "tar.zst", level: 2, dict: "", solid: false, testAfter: false, update: 0 },
+        { name: qsTr("Maximum compression"), format: "7z", level: 5, dict: "64 MB", solid: true, testAfter: true, update: 0 }
+    ]
+    function loadProfiles() {
+        var s = JSON.parse(backendRef.settings())
+        var list = [{ name: qsTr("Default"), format: s.defaultFormat || "7z", level: s.defaultLevel !== undefined ? s.defaultLevel : 3, dict: "", solid: false, testAfter: false, update: 0 }]
+        list = list.concat(builtinProfiles)
+        var user = s.profiles || []
+        for (var i = 0; i < user.length; i++) list.push(Object.assign({ user: true }, user[i]))
+        profiles = list
+    }
+    function formatAvailable(id) {
+        for (var i = 0; i < formats.length; i++) if (formats[i].id === id) return formats[i].available
+        return false
+    }
+    function applyProfile(p) {
+        if (!p) return
+        if (!fixedArchive && formatAvailable(p.format)) setFormat(p.format)
+        method.currentIndex = p.level
+        var di = p.dict ? dict.find(p.dict) : 0
+        dict.currentIndex = di >= 0 ? di : 0
+        solid.checked = !!p.solid
+        testAfter.checked = !!p.testAfter
+        update.currentIndex = p.update || 0
+    }
+    function applyProfileByName(name) {
+        for (var i = 0; i < profiles.length; i++) if (profiles[i].name === name) { profileBox.currentIndex = i; applyProfile(profiles[i]); return true }
+        return false
+    }
+    function saveProfile(name) {
+        var s = JSON.parse(backendRef.settings())
+        var user = (s.profiles || []).filter(function (p) { return p.name !== name })
+        user.push({ name: name, format: formatId, level: method.currentIndex, dict: dict.currentIndex > 0 ? dict.currentText : "", solid: solid.checked, testAfter: testAfter.checked, update: update.currentIndex })
+        backendRef.saveSettings(JSON.stringify({ profiles: user }))
+        loadProfiles()
+        applyProfileByName(name)
+    }
+    function deleteProfile(name) {
+        var s = JSON.parse(backendRef.settings())
+        backendRef.saveSettings(JSON.stringify({ profiles: (s.profiles || []).filter(function (p) { return p.name !== name }) }))
+        loadProfiles()
+        profileBox.currentIndex = 0
+    }
 
     function extFor(id) {
         for (var i = 0; i < formats.length; i++) if (formats[i].id === id) return formats[i].ext
@@ -58,6 +107,8 @@ DialogWindow {
         filesArea.text = (data.items || []).join("\n")
         excludes.text = ""
         tabs.currentIndex = 0
+        loadProfiles()
+        profileBox.currentIndex = 0
         open()
         archiveName.forceActiveFocus()
     }
@@ -91,6 +142,23 @@ DialogWindow {
         // ---- General ----
         ColumnLayout {
             spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Pro&file") }
+                ComboBox {
+                    id: profileBox
+                    Layout.fillWidth: true
+                    model: dlg.profiles
+                    textRole: "name"
+                    onActivated: (i) => dlg.applyProfile(dlg.profiles[i])
+                }
+                Button { text: qsTr("Save &as..."); onClicked: profileName.ask(qsTr("Save profile"), qsTr("Profile name:"), "", function (n) { if (n.trim().length) dlg.saveProfile(n.trim()) }) }
+                Button {
+                    text: qsTr("De&lete")
+                    enabled: !!(dlg.profiles[profileBox.currentIndex] && dlg.profiles[profileBox.currentIndex].user)
+                    onClicked: dlg.deleteProfile(dlg.profiles[profileBox.currentIndex].name)
+                }
+            }
             Label { text: dlg.d.intoArchive ? "Add to archive" : "Archive name" }
             RowLayout {
                 Layout.fillWidth: true
@@ -288,6 +356,7 @@ DialogWindow {
             for (var i = 0; i < dlg.formats.length; i++) if (lower.endsWith(dlg.formats[i].ext) && dlg.formats[i].available) dlg.formatId = dlg.formats[i].id
         }
     }
+    TextPrompt { id: profileName; transientParent: dlg }
     PasswordSetDialog {
         id: pwDialog
         transientParent: dlg
