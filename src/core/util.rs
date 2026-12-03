@@ -77,6 +77,11 @@ pub fn rar() -> Option<&'static Path> {
     P.get_or_init(|| which("rar")).as_deref()
 }
 
+pub fn par2() -> Option<&'static Path> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| which("par2")).as_deref()
+}
+
 const COMPOUND: &[&str] = &[
     ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz4", ".tar.lzma", ".tar.lz", ".tar.z",
 ];

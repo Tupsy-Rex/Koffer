@@ -46,11 +46,22 @@ fn is_password_problem(s: &str) -> bool {
 }
 
 /// Parses "  45% 12 - dir/file.txt" -> (45, "dir/file.txt")
+/// par2/rar style "Processing: 12.3%" (no file name).
+fn parse_labelled_percent(t: &str) -> Option<(u32, String)> {
+    let body = t.trim_end().strip_suffix('%')?;
+    let (label, num) = body.rsplit_once(':')?;
+    if label.trim().is_empty() || !label.trim().chars().all(|c| c.is_alphabetic() || c == ' ') {
+        return None;
+    }
+    let v: f32 = num.trim().parse().ok()?;
+    Some((v.clamp(0.0, 100.0) as u32, String::new()))
+}
+
 fn parse_progress(s: &str) -> Option<(u32, String)> {
     let t = s.trim_start();
     let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() || !t[digits.len()..].starts_with('%') {
-        return None;
+        return parse_labelled_percent(t);
     }
     let pct: u32 = digits.parse().ok()?;
     let mut rest = t[digits.len() + 1..].trim_start();
@@ -310,5 +321,9 @@ mod tests {
         assert_eq!(parse_progress("  0%"), Some((0, String::new())));
         assert_eq!(parse_progress("100% 3 + a b.txt"), Some((100, "a b.txt".into())));
         assert_eq!(parse_progress("Path = x"), None);
+        assert_eq!(parse_progress("Processing: 12.3%"), Some((12, String::new())));
+        assert_eq!(parse_progress("Repairing: 100.0%"), Some((100, String::new())));
+        assert_eq!(parse_progress("ERROR: 50%x"), None);
+        assert_eq!(parse_progress("C:/50%"), None);
     }
 }

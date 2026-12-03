@@ -163,3 +163,29 @@ fn self_extracting_sh_runs() {
     assert!(out.join("sub/b.txt").exists());
 }
 
+#[test]
+fn par2_protect_and_repair() {
+    if util::par2().is_none() {
+        eprintln!("skipping: par2 is not installed");
+        return;
+    }
+    let d = fixture();
+    fs::write(d.join("src/big.bin"), (0..200_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>()).unwrap();
+    let arc = add(&d, "p.zip", "zip", &["big.bin", "a.txt"], "", "");
+    let ctx = Ctx::silent(Choice::Yes);
+    let index = ops::protect(&ctx, &arc, 10).unwrap();
+    assert!(index.exists());
+    // damage 1 KB in the middle of the archive
+    let mut bytes = fs::read(&arc).unwrap();
+    let mid = bytes.len() / 2;
+    for b in &mut bytes[mid..mid + 1024] {
+        *b ^= 0xFF;
+    }
+    fs::write(&arc, bytes).unwrap();
+    let mut broken = ops::open(&ctx, &arc).unwrap();
+    assert!(!ops::test(&ctx, &mut broken, &[]).unwrap(), "damage is detected");
+    ops::repair(&ctx, &arc).unwrap();
+    let mut fixed = ops::open(&ctx, &arc).unwrap();
+    assert!(ops::test(&Ctx::silent(Choice::Yes), &mut fixed, &[]).unwrap(), "repaired archive tests clean");
+}
+

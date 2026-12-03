@@ -170,6 +170,8 @@ ApplicationWindow {
             if (ok) Qt.openUrlExternally(parseOr(data, {}).url)
         } else if (kind === "info") {
             if (ok) { infoDialog.show(parseOr(data, {})); return }
+        } else if (kind === "protect") {
+            if (ok) { messages.showText(qsTr("Recovery files"), message, root.headless); return }
         } else if (kind === "convert") {
             if (ok) {
                 var cd = parseOr(data, {})
@@ -249,6 +251,15 @@ ApplicationWindow {
     Action { id: actVerify; text: qsTr("&Verify checksum file..."); icon.name: "document-edit-verify"; onTriggered: verifyPicker.open() }
     Action { id: actCompareFolder; text: qsTr("Compare with &folder..."); icon.name: "kompare"; onTriggered: compareFolderPicker.open() }
     Action { id: actCompareArchive; text: qsTr("Compare with &archive..."); icon.name: "kompare"; onTriggered: compareArchivePicker.open() }
+    Action {
+        id: actProtect
+        text: qsTr("&Protect with recovery files (PAR2)...")
+        icon.name: "security-high"
+        onTriggered: textPrompt.ask(qsTr("Protect with recovery files"), qsTr("Redundancy in percent (how much damage can be repaired):"), "10", function (v) {
+            var n = parseInt(v)
+            if (n > 0) backend.startProtect(root.sel(), n)
+        })
+    }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
@@ -293,6 +304,7 @@ ApplicationWindow {
             MenuItem { action: actWizard }
             MenuItem { action: actFind; text: qsTr("Find files") }
             MenuItem { action: actRepair; text: qsTr("Repair archive") }
+            MenuItem { action: actProtect }
             MenuSeparator {}
             MenuItem { action: actChecksums }
             MenuItem { action: actVerify }

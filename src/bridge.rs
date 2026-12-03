@@ -138,6 +138,8 @@ pub mod qobject {
         #[qinvokable]
         fn start_convert(self: Pin<&mut Backend>, names: &QString, spec: &QString);
         #[qinvokable]
+        fn start_protect(self: Pin<&mut Backend>, names: &QString, redundancy: i32);
+        #[qinvokable]
         fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
         #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
@@ -1835,6 +1837,30 @@ impl qobject::Backend {
             } else {
                 Outcome { ok: false, refresh: true, message: failures.join("\n"), data, ..Default::default() }
             }
+        });
+    }
+
+    /// Creates PAR2 recovery files for the open archive or the selected file. Job "protect".
+    pub fn start_protect(mut self: Pin<&mut Self>, names: &QString, redundancy: i32) {
+        let target = match self.top() {
+            Some(lv) if !lv.arc.path.starts_with(util::temp_root()) => Some(lv.arc.path.clone()),
+            Some(_) => None,
+            None => names_of(names).first().map(|n| self.resolve_fs(n)).filter(|p| p.is_file()),
+        };
+        let Some(path) = target else {
+            self.as_mut().error(q("Select the archive to protect."));
+            return;
+        };
+        let pct = redundancy.clamp(1, 100) as u32;
+        let name = util::file_name_of(&path);
+        self.spawn_job("protect", "Creating recovery files".into(), format!("Protecting {name}"), move |ctx| match ops::protect(ctx, &path, pct) {
+            Ok(index) => Outcome {
+                ok: true,
+                refresh: true,
+                message: format!("Created recovery files for {name} ({pct}% redundancy): {} and its recovery volume. Keep them next to the archive; Repair uses them automatically.", util::file_name_of(&index)),
+                ..Default::default()
+            },
+            Err(e) => fail(e),
         });
     }
 

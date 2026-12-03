@@ -928,10 +928,45 @@ pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()>
     }
 }
 
-/// RAR repair (needs the rar tool). Writes "rebuilt.<name>" / "fixed.<name>" next to the archive.
+fn par2_exe() -> OpResult<&'static Path> {
+    util::par2().ok_or_else(|| OpError::Failed("PAR2 recovery needs the par2 tool. Install it with: sudo pacman -S par2cmdline".into()))
+}
+
+/// `<file>.par2` next to the file.
+pub fn par2_index(path: &Path) -> PathBuf {
+    path.with_file_name(format!("{}.par2", util::file_name_of(path)))
+}
+
+/// Creates PAR2 recovery files for any file: `<name>.par2` plus one recovery volume holding
+/// `redundancy` percent of extra data. Returns the index file's path.
+pub fn protect(ctx: &Ctx, path: &Path, redundancy: u32) -> OpResult<PathBuf> {
+    let exe = par2_exe()?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = util::file_name_of(path);
+    let a = vec!["create".to_string(), format!("-r{}", redundancy.clamp(1, 100)), "-n1".into(), "--".into(), format!("{name}.par2"), name];
+    let r = sevenzip::run(ctx, exe, &a, Some(dir))?;
+    if r.code != 0 {
+        return Err(OpError::Failed(r.error_text("Creating recovery files failed")));
+    }
+    Ok(par2_index(path))
+}
+
+/// Repairs an archive: with its PAR2 recovery files when present (any format), otherwise RAR's
+/// own recovery record through the rar tool. RAR writes "rebuilt.<name>" / "fixed.<name>".
 pub fn repair(ctx: &Ctx, path: &Path) -> OpResult<String> {
+    let index = par2_index(path);
+    if index.exists() {
+        let exe = par2_exe()?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let a = vec!["repair".to_string(), "--".into(), util::file_name_of(&index)];
+        let r = sevenzip::run(ctx, exe, &a, Some(dir))?;
+        if r.code != 0 {
+            return Err(OpError::Failed(r.error_text("Repair with recovery files failed")));
+        }
+        return Ok(r.text);
+    }
     if format_id_for(path) != Some("rar") {
-        return Err(OpError::Failed("Repair is only available for RAR archives.".into()));
+        return Err(OpError::Failed("No recovery files found for this archive. Use Tools > Protect with recovery files (PAR2) first.".into()));
     }
     let exe = rar_exe()?;
     let dir = path.parent().unwrap_or(Path::new("."));
