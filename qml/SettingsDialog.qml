@@ -21,6 +21,7 @@ DialogWindow {
         sub.checked = s.extractToSubfolder !== false
         openAfter.checked = !!s.openAfterExtract
         confirmDel.checked = s.confirmDelete !== false
+        notify.checked = s.notifications !== false
         hidden.checked = !!s.showHidden
         flat.checked = !!s.flatView
         tabs.currentIndex = 0
@@ -32,7 +33,7 @@ DialogWindow {
         Layout.fillWidth: true
         TabButton { text: qsTr("Compression") }
         TabButton { text: qsTr("Paths") }
-        TabButton { text: qsTr("File list") }
+        TabButton { text: qsTr("Interface") }
     }
     StackLayout {
         currentIndex: tabs.currentIndex
@@ -55,6 +56,7 @@ DialogWindow {
             CheckBox { id: hidden; text: qsTr("Show &hidden files") }
             CheckBox { id: flat; text: qsTr("&Flat folders view inside archives") }
             CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
+            CheckBox { id: notify; text: qsTr("Show desktop &notifications when long operations finish") }
             Item { Layout.fillHeight: true }
         }
     }
@@ -67,7 +69,7 @@ DialogWindow {
                 dlg.backendRef.saveSettings(JSON.stringify({
                     defaultFormat: dlg.formats[fmt.currentIndex] ? dlg.formats[fmt.currentIndex].id : "7z",
                     defaultLevel: level.currentIndex, extractToSubfolder: sub.checked, openAfterExtract: openAfter.checked,
-                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked
+                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked
                 }))
                 dlg.accept()
             }

@@ -31,6 +31,7 @@ ApplicationWindow {
         onTempModified: (info) => tempPrompt.ask(JSON.parse(info))
         onBusyChanged: {
             if (backend.busy) {
+                root.jobStart = Date.now()
                 progressDelay.restart()
             } else {
                 progressDelay.stop()
@@ -131,8 +132,28 @@ ApplicationWindow {
     }
     function refreshFavorites() { root.favorites = parseOr(backend.settings(), {}).favorites || [] }
 
+    property double jobStart: 0
+    // Desktop notification for jobs that took a while, or finished while QRAR was not in front.
+    function maybeNotify(kind, ok, message, data) {
+        if (message === "cancelled") return
+        if (Date.now() - root.jobStart < 5000 && root.active && !root.headless) return
+        var d = parseOr(data, {})
+        if (kind === "extract") {
+            if (ok) backend.sendNotification(qsTr("Extraction finished"), qsTr("Extracted to %1").arg(d.dest || ""), "archive-extract", d.dest || "")
+            else backend.sendNotification(qsTr("Extraction failed"), message, "dialog-error", "")
+        } else if (kind === "add") {
+            if (ok) backend.sendNotification(qsTr("Archive ready"), d.archive ? d.archive : qsTr("Files were added to the archive."), "archive-insert", d.archive || "")
+            else backend.sendNotification(qsTr("Archiving failed"), message, "dialog-error", "")
+        } else if (kind === "test") {
+            backend.sendNotification(ok ? qsTr("Test finished") : qsTr("Test found errors"), message, ok ? "checkmark" : "dialog-error", "")
+        } else if (kind === "delete" || kind === "rename" || kind === "repair") {
+            if (!ok) backend.sendNotification(qsTr("Operation failed"), message, "dialog-error", "")
+        }
+    }
+
     function jobFinished(kind, ok, message, data) {
         progressWin.close()
+        maybeNotify(kind, ok, message, data)
         var cancelled = message === "cancelled"
         if (kind === "view") {
             if (ok) viewer.openFile(parseOr(data, {}))
@@ -641,6 +662,7 @@ ApplicationWindow {
 
         function start(d) {
             dir = d
+            backend.saveSettings(JSON.stringify({ notifications: false })) // throwaway config; never notify the desktop
             root.lastExtract = { openAfter: false, deleteArchive: 0 }
             steps = [
                 function () { backend.navigate(dir); return true },

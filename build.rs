@@ -29,6 +29,7 @@ fn main() {
         .qt_module("Widgets")
         .qt_module("Quick")
         .qt_module("QuickControls2")
+        .qt_module("DBus")
         .files(["src/bridge.rs"])
         .cpp_file("cpp/host.cpp")
         .include_dir("cpp")

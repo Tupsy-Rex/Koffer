@@ -2,6 +2,10 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QVariantMap>
 #include <QMimeData>
 #include <QUrl>
 #include <QFile>
@@ -108,4 +112,24 @@ rust::String clipboard_paths()
     }
     const QByteArray b = out.join(QLatin1Char('\n')).toUtf8();
     return rust::String(b.constData(), size_t(b.size()));
+}
+
+static QString qs(rust::Str s)
+{
+    return QString::fromUtf8(s.data(), qsizetype(s.size()));
+}
+
+bool notify(rust::Str summary, rust::Str body, rust::Str icon, rust::Str url)
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"),
+                                                      QStringLiteral("/org/freedesktop/Notifications"),
+                                                      QStringLiteral("org.freedesktop.Notifications"),
+                                                      QStringLiteral("Notify"));
+    QVariantMap hints;
+    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("org.qrar.QRAR"));
+    if (url.size() > 0)
+        hints.insert(QStringLiteral("x-kde-urls"), QStringList{qs(url)});
+    msg << QStringLiteral("QRAR") << uint(0) << qs(icon) << qs(summary) << qs(body) << QStringList() << hints << int(-1);
+    QDBusReply<uint> reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
+    return reply.isValid();
 }

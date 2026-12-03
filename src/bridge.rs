@@ -23,6 +23,7 @@ pub mod qobject {
         fn move_to_trash(path: &str) -> bool;
         fn set_clipboard(text: &str, as_urls: bool);
         fn clipboard_paths() -> String;
+        fn notify(summary: &str, body: &str, icon: &str, url: &str) -> bool;
     }
 
     #[auto_cxx_name]
@@ -155,6 +156,8 @@ pub mod qobject {
         fn paste_paths(self: &Backend) -> QString;
         #[qinvokable]
         fn is_archive_name(self: &Backend, name: &QString) -> bool;
+        #[qinvokable]
+        fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
     }
 
     // QAbstractListModel plumbing: the file list is exposed to QML as a real model.
@@ -332,7 +335,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": ""
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true
     });
     if !v.is_object() {
         v = json!({});
@@ -1827,6 +1830,16 @@ impl qobject::Backend {
 
     pub fn is_archive_name(&self, name: &QString) -> bool {
         util::looks_like_archive(&name.to_string())
+    }
+
+    /// Sends a desktop notification unless disabled in settings. `path` (optional) is shown as a link.
+    pub fn send_notification(&self, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool {
+        if !self.rust().st.settings["notifications"].as_bool().unwrap_or(true) {
+            return false;
+        }
+        let p = path.to_string();
+        let url = if p.is_empty() { String::new() } else { file_url(Path::new(&p)) };
+        qobject::notify(&summary.to_string(), &body.to_string(), &icon.to_string(), &url)
     }
 }
 
