@@ -136,6 +136,8 @@ pub mod qobject {
         #[qinvokable]
         fn start_compare(self: Pin<&mut Backend>, names: &QString, other: &QString);
         #[qinvokable]
+        fn start_convert(self: Pin<&mut Backend>, names: &QString, spec: &QString);
+        #[qinvokable]
         fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
         #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
@@ -1793,6 +1795,45 @@ impl qobject::Backend {
             match compare::compare(ctx, &left, &right) {
                 Ok(rows) => Outcome { ok: true, data: json!({"left": left.label(), "right": right.label(), "rows": rows}).to_string(), ..Default::default() },
                 Err(e) => fail(e),
+            }
+        });
+    }
+
+    /// Converts the selected archives (or the open one) to another format. Result: job "convert"
+    /// with {created: [paths]}.
+    pub fn start_convert(mut self: Pin<&mut Self>, names: &QString, spec: &QString) {
+        let spec: ops::ConvertSpec = match serde_json::from_str(&spec.to_string()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.as_mut().error(q(format!("Bad parameters: {e}")));
+                return;
+            }
+        };
+        let sources: Vec<PathBuf> = match self.top() {
+            Some(lv) if !lv.arc.path.starts_with(util::temp_root()) => vec![lv.arc.path.clone()],
+            Some(_) => vec![],
+            None => names_of(names).iter().filter(|n| util::looks_like_archive(n)).map(|n| self.resolve_fs(n)).collect(),
+        };
+        if sources.is_empty() {
+            self.as_mut().error(q("Select one or more archives to convert."));
+            return;
+        }
+        let title = if sources.len() == 1 { format!("Converting {}", util::file_name_of(&sources[0])) } else { format!("Converting {} archives", sources.len()) };
+        self.spawn_job("convert", title.clone(), title, move |ctx| {
+            let mut created = Vec::new();
+            let mut failures = Vec::new();
+            for src in &sources {
+                match ops::convert(ctx, src, &spec) {
+                    Ok(out) => created.push(out.to_string_lossy().to_string()),
+                    Err(OpError::Cancelled) => return fail(OpError::Cancelled),
+                    Err(e) => failures.push(format!("{}: {e}", util::file_name_of(src))),
+                }
+            }
+            let data = json!({"created": created}).to_string();
+            if failures.is_empty() {
+                Outcome { ok: true, refresh: true, message: format!("Converted {}.", plural(created.len(), "archive", "archives")), data, ..Default::default() }
+            } else {
+                Outcome { ok: false, refresh: true, message: failures.join("\n"), data, ..Default::default() }
             }
         });
     }

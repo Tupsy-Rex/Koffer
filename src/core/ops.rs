@@ -688,6 +688,60 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ConvertSpec {
+    pub format: String,
+    pub level: usize,
+    pub password: String,
+    #[serde(rename = "encryptNames")]
+    pub encrypt_names: bool,
+    #[serde(rename = "deleteOriginal")]
+    pub delete_original: bool,
+}
+
+/// Re-packs `src` into `spec.format` next to it. The new archive is tested before the original is
+/// (optionally) moved to the trash. Returns the new archive's path.
+pub fn convert(ctx: &Ctx, src: &Path, spec: &ConvertSpec) -> OpResult<PathBuf> {
+    let ext = formats().into_iter().find(|f| f.id == spec.format && f.available).map(|f| f.ext).ok_or_else(|| OpError::Failed(format!("Cannot create {} archives", spec.format)))?;
+    let mut arc = open(ctx, src)?;
+    let dir = src.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let out = util::unique_path(&dir.join(format!("{}{ext}", util::strip_archive_ext(&util::file_name_of(src)))));
+    let tmp = util::new_temp_dir("convert");
+    let result = (|| -> OpResult<()> {
+        extract_raw(ctx, &mut arc, &[], &tmp)?;
+        let mut items: Vec<String> = std::fs::read_dir(&tmp)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        items.sort();
+        if items.is_empty() {
+            return Err(OpError::Failed(format!("{} is empty", util::file_name_of(src))));
+        }
+        add(
+            ctx,
+            &AddSpec {
+                archive: out.to_string_lossy().to_string(),
+                format: spec.format.clone(),
+                level: spec.level,
+                base_dir: tmp.to_string_lossy().to_string(),
+                items,
+                password: spec.password.clone(),
+                encrypt_names: spec.encrypt_names,
+                test_after: true,
+                solid: spec.format == "7z",
+                ..Default::default()
+            },
+        )
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
+    }
+    if spec.delete_original && !trash(src) {
+        ctx.msg(format!("Cannot move {} to the trash", src.display()));
+    }
+    Ok(out)
+}
+
 fn not_modifiable(arc: &Opened) -> OpError {
     let why = if format_id_for(&arc.path) == Some("rar") {
         "RAR archives can only be modified when the 'rar' command line tool is installed."

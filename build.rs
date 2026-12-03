@@ -21,6 +21,7 @@ fn main() {
         "qml/TextPrompt.qml",
         "qml/ChecksumDialog.qml",
         "qml/CompareDialog.qml",
+        "qml/ConvertDialog.qml",
     ];
     for f in qml {
         println!("cargo:rerun-if-changed={f}");

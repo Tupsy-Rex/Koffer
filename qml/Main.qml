@@ -101,6 +101,15 @@ ApplicationWindow {
             backend.startExtract(JSON.stringify(names), JSON.stringify({ dest: d.dest, update: 0, overwrite: d.overwrite || 0, paths: 0, keepBroken: d.keepBroken, subfolders: d.multiple && d.subfolders }))
         }
     }
+    function doConvert() {
+        if (backend.inArchive) {
+            convertDialog.openFor([], qsTr("Convert the open archive"))
+            return
+        }
+        var names = selectedArchives()
+        if (names === null) return
+        convertDialog.openFor(names, names.length === 1 ? names[0] : qsTr("%1 archives").arg(names.length))
+    }
     function doDelete() {
         var names = table.targetNames()
         if (names.length === 0) return
@@ -161,6 +170,11 @@ ApplicationWindow {
             if (ok) Qt.openUrlExternally(parseOr(data, {}).url)
         } else if (kind === "info") {
             if (ok) { infoDialog.show(parseOr(data, {})); return }
+        } else if (kind === "convert") {
+            if (ok) {
+                var cd = parseOr(data, {})
+                if (cd.created && cd.created.length) table.focusNames(cd.created.map(function (p) { return p.substring(p.lastIndexOf("/") + 1) }))
+            }
         } else if (kind === "compare") {
             if (ok) { compareDialog.show(parseOr(data, {})); return }
         } else if (kind === "checksums") {
@@ -235,6 +249,7 @@ ApplicationWindow {
     Action { id: actVerify; text: qsTr("&Verify checksum file..."); icon.name: "document-edit-verify"; onTriggered: verifyPicker.open() }
     Action { id: actCompareFolder; text: qsTr("Compare with &folder..."); icon.name: "kompare"; onTriggered: compareFolderPicker.open() }
     Action { id: actCompareArchive; text: qsTr("Compare with &archive..."); icon.name: "kompare"; onTriggered: compareArchivePicker.open() }
+    Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
@@ -284,6 +299,8 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actCompareFolder }
             MenuItem { action: actCompareArchive }
+            MenuSeparator {}
+            MenuItem { action: actConvert }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
@@ -639,6 +656,12 @@ ApplicationWindow {
     InfoDialog { id: infoDialog; transientParent: root.ownerWindow; onRejected: root.finishHeadless() }
     ChecksumDialog { id: checksumDialog; backendRef: backend }
     CompareDialog { id: compareDialog }
+    ConvertDialog {
+        id: convertDialog
+        transientParent: root.ownerWindow
+        backendRef: backend
+        onStartRequested: (names, spec) => backend.startConvert(JSON.stringify(names), JSON.stringify(spec))
+    }
     FindDialog { id: findDialog; transientParent: root.ownerWindow; backendRef: backend }
     ViewerWindow { id: viewer; backendRef: backend }
     WizardDialog {
@@ -929,6 +952,16 @@ ApplicationWindow {
                     var res = compareDialog.result.rows || []
                     check(jobOk && res.length === 3 && compareDialog.rows.length === 0, "demo.7z matches its extracted copy (" + res.length + " files, " + compareDialog.rows.length + " differences)")
                     compareDialog.close()
+                    convertDialog.openFor(["demo.7z"], "demo.7z")
+                    check(convertDialog.visible, "Convert dialog opens")
+                    convertDialog.close()
+                    resetJob()
+                    backend.startConvert('["demo.7z"]', JSON.stringify({ format: "zip", level: 3 }))
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && has(names(), "demo.zip") && has(names(), "demo.7z"), "converted demo.7z to demo.zip and kept the original: " + jobMessage)
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true

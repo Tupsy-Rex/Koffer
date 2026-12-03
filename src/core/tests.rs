@@ -126,3 +126,22 @@ fn free_space_check() {
     assert!(err.starts_with("Not enough free space"), "{err}");
 }
 
+#[test]
+fn convert_zip_to_tar_zst_and_7z() {
+    let d = fixture();
+    let zip = add(&d, "c.zip", "zip", &["a.txt", "sub"], "", "");
+    let ctx = Ctx::silent(Choice::Yes);
+    let before: Vec<String> = { let mut v: Vec<String> = ops::open(&ctx, &zip).unwrap().index.entries.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect(); v.sort(); v };
+    for fmt in ["tar.zst", "7z"] {
+        let out = ops::convert(&ctx, &zip, &ops::ConvertSpec { format: fmt.into(), level: 3, ..Default::default() }).unwrap();
+        assert!(out.to_string_lossy().ends_with(&format!("c.{fmt}")), "{}", out.display());
+        let mut after: Vec<String> = ops::open(&ctx, &out).unwrap().index.entries.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+        after.sort();
+        assert_eq!(before, after, "{fmt}: same files after converting");
+    }
+    assert!(zip.exists(), "original kept unless asked");
+    // converting again never overwrites: c(1).7z
+    let again = ops::convert(&ctx, &zip, &ops::ConvertSpec { format: "7z".into(), level: 1, ..Default::default() }).unwrap();
+    assert!(again.to_string_lossy().ends_with("c(1).7z"));
+}
+
