@@ -70,7 +70,9 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 - ✅ **Step 1, measure and harden:** 4.1 big-archive benchmark in CI, 4.3 job log, 4.2 fuzzing (plus the fixes they found)
 - ✅ **Renamed** QRAR to **Koffer**, with migration of settings, log and KWallet passwords
 - ✅ **Step 2, quick daily wins:** 6.2 quick filter, 6.4 recent archives and session restore, 6.6 undo (Ctrl+Z), 7.4 shell completions
-- ⏭ **Next, step 3:** 7.2 tagged releases, 7.1 AUR package, 7.3 icon and user guide
+- ✅ **Step 3, install and share (prepared, not published):** 7.3 app icon and user guide (F1), 7.2 version + CHANGELOG + release workflow + tested tarball, 7.1 koffer-git PKGBUILD (builds and passes tests with makepkg; namcap runs in CI)
+- ⏭ **Before publishing:** confirm the license (currently GPL-3.0-or-later in Cargo.toml) and add a LICENSE file; make the repo public; fill in the PKGBUILD URL and maintainer
+- ⏭ **Next, step 4:** 6.1 dual pane, 5.1 built-in ZIP writing, 5.3 streaming previews, 6.3 thumbnails
 
 ## Suggested order for Roadmap 2
 

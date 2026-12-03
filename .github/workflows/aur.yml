@@ -1,0 +1,30 @@
+name: AUR package check
+
+on:
+  push:
+    paths: ["packaging/aur/**"]
+  workflow_dispatch:
+
+jobs:
+  makepkg:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust pkgconf namcap \
+            qt6-base qt6-declarative kirigami qqc2-desktop-style kwindowsystem 7zip hicolor-icon-theme
+
+      - uses: actions/checkout@v4
+
+      - name: Build the package from the PKGBUILD (as an unprivileged user)
+        run: |
+          useradd -m builder
+          chmod -R a+rX "$GITHUB_WORKSPACE"
+          mkdir /build && cp packaging/aur/PKGBUILD /build/ && chown -R builder /build
+          su builder -c "git config --global --add safe.directory '*' && cd /build && KOFFER_GIT_URL=file://$GITHUB_WORKSPACE makepkg --noconfirm"
+
+      - name: namcap
+        run: |
+          namcap /build/PKGBUILD
+          namcap /build/*.pkg.tar.zst
