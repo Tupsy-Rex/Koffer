@@ -125,10 +125,7 @@ FocusScope {
         if (s.length === 0 && currentIndex < count && !upAt(currentIndex)) s = [nameAt(currentIndex)]
         return s
     }
-    function indexOfName(name) {
-        for (var i = 0; i < count; i++) if (nameAt(i) === name) return i
-        return -1
-    }
+    function indexOfName(name) { return model ? model.rowIndex(name) : -1 }
     function focusNames(names) {
         var idx = names.length > 0 ? indexOfName(names[0]) : -1
         if (idx >= 0) {

@@ -57,5 +57,6 @@ QRAR picks the translation for the system locale at startup. Messages produced b
 ```sh
 cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
 ./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
+./scripts/bench.sh --check    # 200,000-entry archives: times CLI and UI, fails above scripts/bench-limits.txt
 ```
 

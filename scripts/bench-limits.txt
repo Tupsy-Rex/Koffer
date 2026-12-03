@@ -1,0 +1,18 @@
+# name                      limit_ms   (about 5x a desktop run; CI runners are slower)
+cli_list_flat_zip           5000
+cli_test_flat_zip           12000
+cli_extract_flat_zip        40000
+cli_list_tree_tgz           5000
+cli_extract_tree_tgz        25000
+ui_open_flat_zip_200k       6000
+ui_select_all_200k          3000
+ui_status_text_200k         2000
+ui_invert_200k              2000
+ui_jump_to_end              1500
+ui_sort_by_size_200k        3000
+ui_sort_by_name_200k        3000
+ui_find_names_200k          1500
+ui_open_tree_tgz_200k       4000
+ui_enter_folder_200_dirs    1500
+ui_enter_folder_1000_files  1500
+ui_extract_tree_tgz_200k    25000

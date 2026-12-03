@@ -921,6 +921,8 @@ ApplicationWindow {
             backend.startExtract(JSON.stringify(files), JSON.stringify({ dest: "", smart: true, update: 0, overwrite: ss.overwrite || 0, paths: 0, keepBroken: false, subfolders: false }))
         } else if (s.mode === "selftest") {
             selftest.start(s.path)
+        } else if (s.mode === "bench") {
+            bench.start(s.path)
         } else if (root.headless) {
             Qt.quit()
         }
@@ -929,6 +931,57 @@ ApplicationWindow {
         var vm = root.parseOr(backend.settings(), {}).viewMode
         if (vm === "list" || vm === "icons") table.viewMode = vm
         table.forceActiveFocus()
+    }
+
+    // ---------- benchmark (qrar --bench DIR, run offscreen by scripts/bench.sh) ----------
+
+    Item {
+        id: bench
+        property var steps: []
+        property int step: 0
+        property double t0: 0
+        property string dir: ""
+        property bool done: false
+        function mark() { t0 = Date.now() }
+        function report(name) { console.log("BENCH " + name + " " + Math.round(Date.now() - t0)) }
+        Connections {
+            target: backend
+            enabled: root.startup.mode === "bench"
+            function onJobFinished(kind, ok, message, data) { bench.done = true }
+        }
+        Timer { id: benchTimer; interval: 20; repeat: true; onTriggered: bench.tick() }
+        function start(d) {
+            dir = d
+            backend.saveSettings(JSON.stringify({ notifications: false, trayProgress: false }))
+            steps = [
+                function () { mark(); backend.navigate(dir + "/flat.zip"); return true },
+                function () {
+                    if (!backend.inArchive || backend.busy || table.count < 200000) return false
+                    report("ui_open_flat_zip_200k"); return true
+                },
+                function () { mark(); table.selectAll(); report("ui_select_all_200k"); console.log("BENCH_INFO selected " + table.selCount); return true },
+                function () { mark(); backend.selectionText(JSON.stringify(table.selectedNames())); report("ui_status_text_200k"); return true },
+                function () { mark(); table.invertSelection(); report("ui_invert_200k"); return true },
+                function () { mark(); table.setCurrent(table.count - 1, 0); report("ui_jump_to_end"); return true },
+                function () { mark(); backend.setSort(1); report("ui_sort_by_size_200k"); return true },
+                function () { mark(); backend.setSort(0); report("ui_sort_by_name_200k"); return true },
+                function () { mark(); done = false; backend.startFind(JSON.stringify({ mask: "f19999*", subfolders: true })); report("ui_find_names_200k"); return true },
+                function () { mark(); backend.goUp(); backend.navigate(dir + "/tree.tar.gz"); return true },
+                function () {
+                    if (!backend.inArchive || backend.busy || table.count < 1) return false
+                    report("ui_open_tree_tgz_200k"); mark(); root.activate("tree"); return true
+                },
+                function () { if (table.count < 200) return false; report("ui_enter_folder_200_dirs"); mark(); root.activate("d100"); return true },
+                function () { if (table.count < 1000) return false; report("ui_enter_folder_1000_files"); return true },
+                function () { mark(); done = false; root.lastExtract = { openAfter: false }; backend.startExtract("[]", JSON.stringify({ dest: dir + "/uiout", update: 0, overwrite: 1, paths: 1, keepBroken: false, subfolders: false })); return true },
+                function () { if (!done || backend.busy) return false; report("ui_extract_tree_tgz_200k"); return true }
+            ]
+            benchTimer.start()
+        }
+        function tick() {
+            if (step >= steps.length) { benchTimer.stop(); Qt.exit(0); return }
+            if (steps[step]()) step++
+        }
     }
 
     // ---------- self-test (qrar --selftest DIR, run offscreen by `cargo test`) ----------

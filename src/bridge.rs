@@ -239,6 +239,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "rowNames"]
         fn row_names(self: &Backend) -> QString;
+        #[qinvokable]
+        #[cxx_name = "rowIndex"]
+        fn row_index(self: &Backend, name: &QString) -> i32;
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -404,6 +407,8 @@ pub struct State {
     fs_dir: PathBuf,
     stack: Vec<Level>,
     view: Vec<Row>,
+    /// name -> row in `view` (built by rebuild), so lookups by name are O(1)
+    view_index: std::collections::HashMap<String, usize>,
     jobs: Vec<JobSlot>,
     queue: std::collections::VecDeque<Pending>,
     next_job: u64,
@@ -560,11 +565,39 @@ fn file_url(p: &Path) -> String {
     s
 }
 
+/// QRAR_TRACE=1 prints timing of expensive steps to stderr.
+fn trace_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("QRAR_TRACE").is_some())
+}
+static MIME_NANOS: AtomicU64 = AtomicU64::new(0);
+
+/// Type text and icon name, cached per lower-case extension (or per whole name when there is
+/// none): the MIME database and icon-theme lookups cost ~8 µs each, which adds up to seconds on
+/// archives with hundreds of thousands of files.
 fn type_and_icon(name: &str, is_dir: bool) -> (String, String) {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, (String, String)>>> = OnceLock::new();
+    let key = if is_dir {
+        "/".to_string()
+    } else {
+        match name.rfind('.') {
+            Some(i) if i > 0 => name[i..].to_lowercase(),
+            _ => format!("={}", name.to_lowercase()),
+        }
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return hit;
+    }
+    let started = std::time::Instant::now();
     let info = qobject::mime_info(name, is_dir);
+    MIME_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let mut parts = info.splitn(2, '\n');
     let icon = parts.next().unwrap_or("unknown").to_string();
     let kind = parts.next().unwrap_or("").to_string();
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, (kind.clone(), icon.clone()));
+    }
     (kind, icon)
 }
 
@@ -650,6 +683,8 @@ impl qobject::Backend {
         if self.rust().st.suppress {
             return;
         }
+        let t_start = std::time::Instant::now();
+        MIME_NANOS.store(0, Ordering::Relaxed);
         let show_hidden = *self.show_hidden();
         let flat = *self.flat_view();
         let mut rows = Vec::new();
@@ -749,6 +784,7 @@ impl qobject::Backend {
             writable = false;
             has_pw = ops::default_password().is_some();
         }
+        let t_rows = t_start.elapsed();
         // sort: ".." first, folders before files, then by column
         let col = *self.sort_column();
         let asc = *self.sort_ascending();
@@ -775,11 +811,23 @@ impl qobject::Backend {
             if asc { o } else { o.reverse() }
         });
         let in_archive = self.top().is_some();
+        let t_sorted = t_start.elapsed();
         let n = rows.len() as i32;
         self.as_mut().begin_reset_model();
+        let index: std::collections::HashMap<String, usize> = rows.iter().enumerate().filter(|(_, r)| !r.up).map(|(i, r)| (r.n.clone(), i)).collect();
         self.as_mut().st().view = rows;
+        self.as_mut().st().view_index = index;
         self.as_mut().end_reset_model();
         self.as_mut().set_count(n);
+        if trace_on() {
+            eprintln!(
+                "trace rebuild: {n} rows, build {:?} (mime/icon {:?}), sort {:?}, model reset {:?}",
+                t_rows,
+                std::time::Duration::from_nanos(MIME_NANOS.load(Ordering::Relaxed)),
+                t_sorted - t_rows,
+                t_start.elapsed() - t_sorted
+            );
+        }
         self.as_mut().set_in_archive(in_archive);
         self.as_mut().set_writable(writable);
         self.as_mut().set_location(q(&location));
@@ -810,7 +858,8 @@ impl qobject::Backend {
     }
 
     fn row(&self, name: &str) -> Option<&Row> {
-        self.rust().st.view.iter().find(|r| r.n == name && !r.up)
+        let st = &self.rust().st;
+        st.view_index.get(name).and_then(|&i| st.view.get(i))
     }
 
     fn resolve_fs(&self, name: &str) -> PathBuf {
@@ -2584,6 +2633,11 @@ impl qobject::Backend {
 
     pub fn row_is_dir(&self, row: i32) -> bool {
         self.row_at(row).map(|r| r.d).unwrap_or(false)
+    }
+
+    /// Row of `name` in the current view, or -1.
+    pub fn row_index(&self, name: &QString) -> i32 {
+        self.rust().st.view_index.get(&name.to_string()).map(|&i| i as i32).unwrap_or(-1)
     }
 
     /// Names of all non-".." rows in view order (used for range/all/invert selection).
