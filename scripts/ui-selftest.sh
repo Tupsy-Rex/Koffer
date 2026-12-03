@@ -3,6 +3,10 @@
 # archive, every dialog, and extract/add/test jobs. Fails on any QML runtime error.
 # Needs 7z, Qt 6, Kirigami and qqc2-desktop-style. Uses throwaway config/cache folders.
 set -eu
+# dragging out of archives is a D-Bus round trip: give headless runs (CI) a session bus of their own
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${KOFFER_SELFTEST_BUS:-}" ] && command -v dbus-run-session >/dev/null; then
+    KOFFER_SELFTEST_BUS=1 exec dbus-run-session -- "$0" "$@"
+fi
 cd "$(dirname "$0")/.."
 cargo build --release --quiet
 DIR=$(mktemp -d "${TMPDIR:-/tmp}/koffer-selftest.XXXXXX")
@@ -28,6 +32,8 @@ if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read
 fi
 grep -q 'SELFTEST PASS' "$LOG" || { echo "self-test did not pass (exit $status)" >&2; exit 1; }
 [ "$status" -eq 0 ] || { echo "koffer exited with $status" >&2; exit 1; }
+# the folder dragged out of demo.7z/docs was dropped on $DIR
+[ "$(cat "$DIR/sub/notes.md" 2>/dev/null)" = world ] || { echo "drag-out drop did not extract sub/notes.md" >&2; exit 1; }
 # session restore round trip: a saved session with a folder tab and an archive tab is reopened
 # on a plain launch, and saved back unchanged when the app quits normally
 mkdir -p "$DIR/rconf/koffer"

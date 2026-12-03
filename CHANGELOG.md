@@ -10,6 +10,8 @@ written in Rust with Qt Quick.
 ### Browse and manage
 - Folders and archives in one file list with Details, List and Icons views, tabs, a quick
   filter, preview pane, flat view, favorites, recent archives and optional session restore.
+- Drag files and folders out of an archive onto Dolphin or the desktop: the drag starts at once
+  and extraction runs as a background job when you drop (KDE's drop-extract protocol, as in Ark).
 - 7z, ZIP, TAR (gz, bz2, xz, zst) and everything 7-Zip can read, including RAR; RAR creation
   with the separate `rar` tool. Built-in ZIP reader; multithreaded tar.zst and tar.xz.
 - Add dialog with formats, methods, dictionary, volumes, passwords, update modes, exclude

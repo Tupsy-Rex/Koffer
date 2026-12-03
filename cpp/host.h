@@ -27,3 +27,11 @@ bool wallet_write(rust::Str key, rust::Str value);
 rust::String clipboard_paths();
 // Asks the compositor to blur behind the main window (objectName "kofferMain"). No-op without KWindowSystem.
 void set_window_blur(bool enabled);
+// Drag-out from archives, the way Ark does it: the drag carries only this process's D-Bus name and
+// the path of an object implementing org.kde.ark.DndExtract. When the drop lands, Dolphin / the
+// desktop (KIO::DropJob) calls extractSelectedFilesTo(dir) and `handler` gets the folder.
+// Registers once; returns the unique bus name, or "" without a session bus.
+rust::String dnd_register(rust::Fn<void(rust::Str)> handler);
+// Self-test helper: calls extractSelectedFilesTo(dir) on our own object over the session bus,
+// exactly as KIO would. Asynchronous; returns false if the call could not be sent.
+bool dnd_call_self(rust::Str dir);

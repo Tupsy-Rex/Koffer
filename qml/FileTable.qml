@@ -221,9 +221,10 @@ FocusScope {
         }
     }
 
-    function beginDrag(urls) {
-        if (urls.length === 0) return
-        dragProxy.Drag.mimeData = { "text/uri-list": urls.join("\r\n") + "\r\n" }
+    // `mime`: format -> data, from backend.dragData (file URLs, or the archive drop-extract marker)
+    function beginDrag(mime) {
+        if (Object.keys(mime).length === 0) return
+        dragProxy.Drag.mimeData = mime
         dragProxy.Drag.active = true
     }
 

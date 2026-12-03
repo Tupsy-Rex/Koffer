@@ -5,7 +5,9 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QDBusError>
 #include <QDBusReply>
+#include <QDBusVirtualObject>
 #include <QVariantMap>
 #include <QMimeData>
 #include <QUrl>
@@ -263,4 +265,73 @@ void set_window_blur(bool enabled)
 #else
     Q_UNUSED(enabled);
 #endif
+}
+
+// ---------- drag-out from archives (Ark's DnD extract protocol) ----------
+
+namespace {
+const QString kDndPath = QStringLiteral("/DndExtract");
+const QString kDndIface = QStringLiteral("org.kde.ark.DndExtract");
+
+class DndExtractObject : public QDBusVirtualObject
+{
+public:
+    explicit DndExtractObject(rust::Fn<void(rust::Str)> handler) : m_handler(handler) {}
+
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override
+    {
+        if (message.interface() != kDndIface || message.member() != QStringLiteral("extractSelectedFilesTo"))
+            return false;
+        const QVariantList args = message.arguments();
+        if (args.size() != 1 || !args.first().canConvert<QString>()) {
+            connection.send(message.createErrorReply(QDBusError::InvalidArgs, QStringLiteral("expected one string")));
+            return true;
+        }
+        // reply first: the caller (the file manager) waits for it, and extraction runs as a job
+        connection.send(message.createReply());
+        const QByteArray dir = args.first().toString().toUtf8();
+        m_handler(rust::Str(dir.constData(), size_t(dir.size())));
+        return true;
+    }
+
+    QString introspect(const QString &path) const override
+    {
+        Q_UNUSED(path)
+        return QStringLiteral(
+            "<interface name=\"org.kde.ark.DndExtract\">"
+            "<method name=\"extractSelectedFilesTo\"><arg name=\"path\" type=\"s\" direction=\"in\"/></method>"
+            "</interface>");
+    }
+
+private:
+    rust::Fn<void(rust::Str)> m_handler;
+};
+}
+
+rust::String dnd_register(rust::Fn<void(rust::Str)> handler)
+{
+    static bool registered = false;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        return rust::String();
+    if (!registered) {
+        auto *obj = new DndExtractObject(handler);
+        obj->setParent(QCoreApplication::instance());
+        if (!bus.registerVirtualObject(kDndPath, obj)) {
+            delete obj;
+            return rust::String();
+        }
+        registered = true;
+    }
+    return rust::String(bus.baseService().toStdString());
+}
+
+bool dnd_call_self(rust::Str dir)
+{
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        return false;
+    QDBusMessage m = QDBusMessage::createMethodCall(bus.baseService(), kDndPath, kDndIface, QStringLiteral("extractSelectedFilesTo"));
+    m.setArguments({QString::fromUtf8(dir.data(), qsizetype(dir.size()))});
+    return bus.send(m);
 }

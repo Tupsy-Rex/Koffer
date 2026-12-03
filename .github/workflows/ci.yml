@@ -13,7 +13,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust \
-            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style breeze-icons 7zip par2cmdline python
+            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style breeze-icons 7zip par2cmdline python dbus
 
       - uses: actions/checkout@v4
 

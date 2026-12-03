@@ -614,7 +614,7 @@ ApplicationWindow {
             onGroupKey: (k) => root.selectGroup(k)
             onFilterKey: { filterField.forceActiveFocus(); filterField.selectAll() }
             onContextMenuRequested: (x, y) => contextMenu.popup(table, x, y)
-            onDragOutRequested: table.beginDrag(root.parseOr(backend.prepareDrag(JSON.stringify(table.targetNames())), []))
+            onDragOutRequested: table.beginDrag(root.parseOr(backend.dragData(JSON.stringify(table.targetNames())), {}))
             onFilesDropped: (urls) => {
                 var paths = root.parseOr(backend.urlPaths(JSON.stringify(urls)), [])
                 if (!backend.inArchive && paths.length === 1 && backend.isArchiveName(paths[0])) backend.navigate(paths[0])
@@ -1187,6 +1187,20 @@ ApplicationWindow {
                     check(it !== null && it.size === "6" && it.crc.length === 8, "readme.txt shows size 6 and a CRC32")
                     root.previewOn = true
                     root.refreshPreview()
+                    return true
+                },
+                function () {
+                    // dragging a folder out of an archive starts at once (nothing extracted yet);
+                    // the drop target calls back over D-Bus, like Dolphin does
+                    var mime = root.parseOr(backend.dragData(JSON.stringify(["sub"])), {})
+                    check(mime["application/x-kde-ark-dndextract-path"] === "/DndExtract" && mime["text/uri-list"] === undefined, "dragging out of an archive offers the drop-extract marker")
+                    resetJob()
+                    check(backend.dndSelfTest(dir), "the drop is sent over D-Bus")
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    check(jobOk && root.parseOr(jobData, {}).dnd === true, "dropping extracts the dragged folder as a background job: " + jobMessage)
                     return true
                 },
                 function () {

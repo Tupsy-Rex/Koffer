@@ -32,6 +32,8 @@ pub mod qobject {
         fn wallet_read(key: &str) -> String;
         fn wallet_write(key: &str, value: &str) -> bool;
         fn set_window_blur(enabled: bool);
+        fn dnd_register(handler: fn(dir: &str)) -> String;
+        fn dnd_call_self(dir: &str) -> bool;
     }
 
     #[auto_cxx_name]
@@ -131,7 +133,9 @@ pub mod qobject {
         #[qinvokable]
         fn reveal(self: Pin<&mut Backend>, result: &QString);
         #[qinvokable]
-        fn prepare_drag(self: Pin<&mut Backend>, names: &QString) -> QString;
+        fn drag_data(self: Pin<&mut Backend>, names: &QString) -> QString;
+        #[qinvokable]
+        fn dnd_self_test(self: Pin<&mut Backend>, dir: &QString) -> bool;
         #[qinvokable]
         fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
         #[qinvokable]
@@ -622,6 +626,23 @@ fn trace_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KOFFER_TRACE").is_some())
 }
+/// The drag that is in flight from inside an archive, waiting for the drop target to call back.
+struct DndPending {
+    thread: cxx_qt::CxxQtThread<qobject::Backend>,
+    arc: Opened,
+    sel: Vec<String>,
+    base: String,
+}
+static DND: Mutex<Option<DndPending>> = Mutex::new(None);
+
+/// Called by the D-Bus object (on the GUI thread) when a drop target asks for the files.
+fn dnd_dropped(dir: &str) {
+    let Some(p) = DND.lock().unwrap().take() else { return };
+    let dir = dir.to_string();
+    let thread = p.thread.clone();
+    let _ = thread.queue(move |b: Pin<&mut qobject::Backend>| b.dnd_extract(dir, p));
+}
+
 static MIME_NANOS: AtomicU64 = AtomicU64::new(0);
 
 /// Type text and icon name, cached per lower-case extension (or per whole name when there is
@@ -2119,18 +2140,73 @@ impl qobject::Backend {
         }
     }
 
-    pub fn prepare_drag(self: Pin<&mut Self>, names: &QString) -> QString {
+    /// MIME data for dragging the given rows out of the window. Plain folders: file URLs. Inside an
+    /// archive nothing is extracted yet (that froze the window on big archives): the drag carries
+    /// Ark's DnD-extract marker, and the drop target tells us where to extract over D-Bus.
+    pub fn drag_data(self: Pin<&mut Self>, names: &QString) -> QString {
+        let names = names_of(names);
+        if let Some(lv) = self.top() {
+            let service = qobject::dnd_register(dnd_dropped);
+            if service.is_empty() {
+                return q("{}");
+            }
+            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            *DND.lock().unwrap() = Some(DndPending { thread: self.qt_thread(), arc: lv.arc.clone(), sel, base: lv.dir.clone() });
+            return q(json!({
+                "application/x-kde-ark-dndextract-service": service,
+                "application/x-kde-ark-dndextract-path": "/DndExtract",
+            })
+            .to_string());
+        }
+        let urls: Vec<String> = names.iter().map(|n| file_url(&self.resolve_fs(n))).collect();
+        q(json!({"text/uri-list": urls.join("\r\n") + "\r\n"}).to_string())
+    }
+
+    /// Self-test: drops the drag that `drag_data` prepared on `dir`, through a real D-Bus call to
+    /// ourselves, the same call Dolphin makes.
+    pub fn dnd_self_test(self: Pin<&mut Self>, dir: &QString) -> bool {
+        qobject::dnd_call_self(&dir.to_string())
+    }
+
+    /// Extracts the dragged archive entries into `dir` as a normal background job.
+    fn dnd_extract(mut self: Pin<&mut Self>, dir: String, p: DndPending) {
+        let dir = dir.strip_prefix("file://").map(str::to_string).unwrap_or(dir);
+        if !Path::new(&dir).is_absolute() || !Path::new(&dir).is_dir() {
+            self.as_mut().error(q(format!("Cannot extract to {dir}: only local folders are supported.")));
+            return;
+        }
+        let s = &self.rust().st.settings;
+        let o = ExtractOpts {
+            dest: dir.clone(),
+            update: s["update"].as_u64().unwrap_or(0) as u8,
+            overwrite: s["overwrite"].as_u64().unwrap_or(0) as u8,
+            paths: 0,
+            keep_broken: s["keepBroken"].as_bool().unwrap_or(false),
+            safety: s["safetyChecks"].as_bool().unwrap_or(true),
+        };
+        let DndPending { mut arc, sel, base, .. } = p;
+        let name = arc.name();
+        self.spawn_job("extract", format!("Extracting from {name}"), format!("Extracting from {name}"), move |ctx| {
+            let r = ops::extract(ctx, &mut arc, &sel, &base, &o);
+            let data = json!({"dest": dir, "archives": [arc.path.to_string_lossy()], "dnd": true}).to_string();
+            match r {
+                Ok(()) => Outcome { ok: true, data, password: arc.password, ..Default::default() },
+                Err(e) => Outcome { password: arc.password, ..fail(e) },
+            }
+        });
+    }
+
+    /// File URLs for the clipboard; entries inside an archive are extracted to a temp folder first.
+    fn clipboard_urls(self: Pin<&mut Self>, names: &QString) -> Vec<String> {
         let names = names_of(names);
         if let Some(lv) = self.top() {
             let mut arc = lv.arc.clone();
             let paths: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
             let ctx = Ctx::silent(Choice::Yes);
-            let Ok(dir) = ops::extract_temp(&ctx, &mut arc, &paths) else { return q("[]") };
-            let urls: Vec<String> = paths.iter().map(|p| file_url(&dir.join(p))).collect();
-            return q(serde_json::to_string(&urls).unwrap_or_default());
+            let Ok(dir) = ops::extract_temp(&ctx, &mut arc, &paths) else { return Vec::new() };
+            return paths.iter().map(|p| file_url(&dir.join(p))).collect();
         }
-        let urls: Vec<String> = names.iter().map(|n| file_url(&self.resolve_fs(n))).collect();
-        q(serde_json::to_string(&urls).unwrap_or_default())
+        names.iter().map(|n| file_url(&self.resolve_fs(n))).collect()
     }
 
     pub fn read_view(&self, path: &QString, mode: &QString) -> QString {
@@ -2651,7 +2727,7 @@ impl qobject::Backend {
     }
 
     pub fn copy_files(self: Pin<&mut Self>, names: &QString) {
-        let urls: Vec<String> = serde_json::from_str(&self.prepare_drag(names).to_string()).unwrap_or_default();
+        let urls = self.clipboard_urls(names);
         if !urls.is_empty() {
             qobject::set_clipboard(&urls.join("\n"), true);
         }
