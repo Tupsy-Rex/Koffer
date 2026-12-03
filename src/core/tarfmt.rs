@@ -224,12 +224,26 @@ impl Enc {
     fn new(f: File, comp: Comp, level: usize) -> io::Result<Enc> {
         let w = BufWriter::with_capacity(1 << 16, f);
         let l = level.min(5);
+        // xz and zstd compress on all CPU threads; the output stays a standard single stream
+        let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1);
         Ok(match comp {
             Comp::None => Enc::Plain(w),
             Comp::Gzip => Enc::Gz(flate2::write::GzEncoder::new(w, flate2::Compression::new([0, 1, 3, 6, 8, 9][l]))),
             Comp::Bzip2 => Enc::Bz(bzip2::write::BzEncoder::new(w, bzip2::Compression::new([1, 1, 3, 6, 8, 9][l]))),
-            Comp::Xz => Enc::Xz(xz2::write::XzEncoder::new(w, [0, 1, 3, 6, 7, 9][l])),
-            Comp::Zstd => Enc::Zst(zstd::Encoder::new(w, [1, 1, 3, 6, 12, 19][l])?),
+            Comp::Xz => {
+                let stream = xz2::stream::MtStreamBuilder::new()
+                    .preset([0, 1, 3, 6, 7, 9][l])
+                    .threads(threads)
+                    .check(xz2::stream::Check::Crc64)
+                    .encoder()
+                    .map_err(io::Error::other)?;
+                Enc::Xz(xz2::write::XzEncoder::new_stream(w, stream))
+            }
+            Comp::Zstd => {
+                let mut e = zstd::Encoder::new(w, [1, 1, 3, 6, 12, 19][l])?;
+                e.multithread(threads)?;
+                Enc::Zst(e)
+            }
         })
     }
     fn finish(self) -> io::Result<()> {
