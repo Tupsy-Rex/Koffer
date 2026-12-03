@@ -283,6 +283,25 @@ ApplicationWindow {
         }
     }
     Action { id: actJoin; text: qsTr("&Join volumes..."); icon.name: "merge"; onTriggered: backend.startJoin(root.sel()) }
+    // ---------- tabs ----------
+    readonly property var tabList: { try { return JSON.parse(backend.tabs) } catch (e) { return [] } }
+    readonly property int activeTab: {
+        for (var i = 0; i < tabList.length; i++) if (tabList[i].active) return i
+        return 0
+    }
+    property var tabSelection: ({})
+    function switchTab(i) {
+        if (i < 0 || i >= tabList.length || i === activeTab) return
+        var sel = Object.assign({}, tabSelection)
+        sel[tabList[activeTab].id] = table.selectedNames()
+        tabSelection = sel
+        backend.switchTab(i)
+        table.focusNames(tabSelection[tabList[i].id] || [])
+    }
+    Action { id: actNewTab; text: qsTr("New &tab"); icon.name: "tab-new"; shortcut: "Ctrl+T"; onTriggered: backend.newTab() }
+    Action { id: actCloseTab; text: qsTr("&Close tab"); icon.name: "tab-close"; shortcut: "Ctrl+W"; enabled: root.tabList.length > 1; onTriggered: backend.closeTab(root.activeTab) }
+    Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; onActivated: root.switchTab((root.activeTab + 1) % Math.max(1, root.tabList.length)) }
+    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+PgUp"]; onActivated: root.switchTab((root.activeTab + root.tabList.length - 1) % Math.max(1, root.tabList.length)) }
     Action { id: actJobs; text: qsTr("&Jobs..."); icon.name: "view-process-system"; shortcut: "Ctrl+J"; onTriggered: jobsWindow.open() }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     ActionGroup { id: viewGroup; exclusive: true }
@@ -303,6 +322,8 @@ ApplicationWindow {
         Menu {
             title: qsTr("&File")
             MenuItem { action: actOpen }
+            MenuItem { action: actNewTab }
+            MenuItem { action: actCloseTab }
             MenuItem { action: actPassword }
             MenuSeparator {}
             MenuItem { action: actCopy }
@@ -422,6 +443,44 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+        // Tab strip (plain TabButtons; the style's TabBar dislikes being emptied while repopulating)
+        Flickable {
+            id: tabStrip
+            Layout.fillWidth: true
+            Layout.leftMargin: 4
+            implicitHeight: tabRow.implicitHeight
+            visible: root.tabList.length > 1
+            contentWidth: tabRow.implicitWidth
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Row {
+                id: tabRow
+                Repeater {
+                    model: root.tabList
+                    delegate: TabButton {
+                        required property var modelData
+                        required property int index
+                        width: Math.min(240, Math.max(120, implicitWidth))
+                        checked: modelData.active
+                        checkable: false
+                        onClicked: root.switchTab(index)
+                    contentItem: RowLayout {
+                        spacing: 4
+                        Label { text: modelData.title; elide: Text.ElideMiddle; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                        ToolButton {
+                            icon.name: "tab-close"
+                            icon.width: 12
+                            icon.height: 12
+                            implicitWidth: 20
+                            implicitHeight: 20
+                            focusPolicy: Qt.NoFocus
+                            onClicked: backend.closeTab(index)
+                        }
+                    }
+                }
+            }
+        }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -1194,6 +1253,21 @@ ApplicationWindow {
                     check(JSON.parse(backend.jobs).length === 0, "all queued jobs finished")
                     closeAll()
                     jobsWindow.close()
+                    // tabs: open an archive in tab 2, switch back to tab 1 before it has loaded
+                    backend.newTab()
+                    check(root.tabList.length === 2 && root.activeTab === 1, "Ctrl+T opens a second tab")
+                    backend.navigate(dir + "/demo.7z")
+                    root.switchTab(0)
+                    return true
+                },
+                function () {
+                    if (backend.busy) return false
+                    check(!backend.inArchive && backend.location === dir, "a job started in tab 2 does not change tab 1")
+                    root.switchTab(1)
+                    check(backend.inArchive && backend.location.endsWith("demo.7z") && table.indexOfName("docs") >= 0, "its result lands in tab 2")
+                    check(root.tabList[1].title === "demo.7z", "tab title follows the location: " + root.tabList[1].title)
+                    backend.closeTab(1)
+                    check(root.tabList.length === 1 && !backend.inArchive && backend.location === dir, "closing the tab returns to the remaining one")
                     return true
                 }
             ]

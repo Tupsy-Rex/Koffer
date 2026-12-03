@@ -57,6 +57,7 @@ pub mod qobject {
         #[qproperty(bool, show_hidden)]
         #[qproperty(bool, flat_view)]
         #[qproperty(QString, jobs)]
+        #[qproperty(QString, tabs)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -162,6 +163,12 @@ pub mod qobject {
         fn cancel_job(self: Pin<&mut Backend>);
         #[qinvokable]
         fn cancel_job_id(self: Pin<&mut Backend>, id: i32);
+        #[qinvokable]
+        fn new_tab(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn close_tab(self: Pin<&mut Backend>, index: i32);
+        #[qinvokable]
+        fn switch_tab(self: Pin<&mut Backend>, index: i32);
         #[qinvokable]
         fn set_job_paused(self: Pin<&mut Backend>, paused: bool);
         #[qinvokable]
@@ -286,6 +293,7 @@ struct Row {
     path: String,
 }
 
+#[derive(Clone)]
 struct Level {
     arc: Opened,
     dir: String,
@@ -299,9 +307,18 @@ struct TempWatch {
     password: Option<String>,
 }
 
+/// A parked tab. The active tab's state lives in `State::fs_dir` / `State::stack`; its entry
+/// here is an empty placeholder until another tab is activated.
+struct Tab {
+    id: u64,
+    fs_dir: PathBuf,
+    stack: Vec<Level>,
+}
+
 /// A running job.
 struct JobSlot {
     id: u64,
+    tab: u64,
     kind: String,
     title: String,
     heading: String,
@@ -324,6 +341,7 @@ type Work = Box<dyn FnOnce(&Ctx) -> Outcome + Send>;
 /// A job waiting for its lane.
 struct Pending {
     id: u64,
+    tab: u64,
     kind: String,
     title: String,
     heading: String,
@@ -333,6 +351,53 @@ struct Pending {
 /// Jobs that read or write whole archives run one at a time (and never write the same archive
 /// concurrently); everything else is "light" and may run next to them.
 const HEAVY: [&str; 14] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "benchmark", "checksums", "compare", "verify"];
+
+impl State {
+    fn ensure_tab(&mut self) {
+        if self.tabs.is_empty() {
+            self.next_tab = 1;
+            self.tabs.push(Tab { id: 1, fs_dir: PathBuf::new(), stack: vec![] });
+            self.active = 0;
+        }
+    }
+    fn tab_id(&self) -> u64 {
+        self.tabs.get(self.active).map(|t| t.id).unwrap_or(1)
+    }
+    /// Parks the active tab's navigation state in `tabs`.
+    fn store_active(&mut self) {
+        self.ensure_tab();
+        let a = self.active;
+        self.tabs[a].fs_dir = self.fs_dir.clone();
+        self.tabs[a].stack = std::mem::take(&mut self.stack);
+    }
+    /// Makes tab `i` the active one (call `store_active` first).
+    fn load_active(&mut self, i: usize) {
+        self.active = i;
+        self.fs_dir = self.tabs[i].fs_dir.clone();
+        self.stack = std::mem::take(&mut self.tabs[i].stack);
+    }
+}
+
+fn tab_title(fs_dir: &Path, stack: &[Level]) -> String {
+    match stack.last() {
+        Some(lv) => {
+            let base = util::file_name_of(Path::new(&lv.display));
+            if lv.dir.is_empty() {
+                base
+            } else {
+                format!("{base}/{}", entry::base(&lv.dir))
+            }
+        }
+        None => {
+            let n = util::file_name_of(fs_dir);
+            if n.is_empty() {
+                "/".into()
+            } else {
+                n
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct State {
@@ -346,6 +411,11 @@ pub struct State {
     asking: Option<u64>,
     /// held by a worker while it waits for an answer, so questions come one at a time
     question_lock: Arc<Mutex<()>>,
+    tabs: Vec<Tab>,
+    active: usize,
+    next_tab: u64,
+    /// set while a job result is applied to a tab that is not shown: no redraws
+    suppress: bool,
     temps: Vec<TempWatch>,
     settings: Value,
     preview_gen: Arc<AtomicU64>,
@@ -372,6 +442,7 @@ pub struct BackendRust {
     show_hidden: bool,
     flat_view: bool,
     jobs: QString,
+    tabs: QString,
     st: State,
 }
 
@@ -401,6 +472,7 @@ impl Default for BackendRust {
             show_hidden,
             flat_view,
             jobs: q("[]"),
+            tabs: q("[]"),
             st: State { settings, ..Default::default() },
         }
     }
@@ -575,6 +647,9 @@ impl qobject::Backend {
     // ---------- view building ----------
 
     fn rebuild(mut self: Pin<&mut Self>) {
+        if self.rust().st.suppress {
+            return;
+        }
         let show_hidden = *self.show_hidden();
         let flat = *self.flat_view();
         let mut rows = Vec::new();
@@ -712,9 +787,13 @@ impl qobject::Backend {
         self.as_mut().set_total_text(q(&total));
         self.as_mut().set_comment(q(&comment));
         self.as_mut().set_has_password(has_pw);
+        self.as_mut().publish_tabs();
     }
 
     fn select(mut self: Pin<&mut Self>, names: &[String]) {
+        if self.rust().st.suppress {
+            return;
+        }
         let j = serde_json::to_string(names).unwrap_or_default();
         self.as_mut().select_names(q(j));
     }
@@ -761,7 +840,8 @@ impl qobject::Backend {
             st.next_job += 1;
             st.next_job
         };
-        self.as_mut().st().queue.push_back(Pending { id, kind: kind.to_string(), title, heading, work: Box::new(work) });
+        let tab = self.rust().st.tab_id();
+        self.as_mut().st().queue.push_back(Pending { id, tab, kind: kind.to_string(), title, heading, work: Box::new(work) });
         self.as_mut().pump();
         self.as_mut().update_focus();
     }
@@ -837,6 +917,7 @@ impl qobject::Backend {
         }));
         let slot = JobSlot {
             id,
+            tab: p.tab,
             heavy: HEAVY.contains(&p.kind.as_str()),
             kind: p.kind.clone(),
             title: p.title,
@@ -929,6 +1010,8 @@ impl qobject::Backend {
     }
 
     fn finish_job(mut self: Pin<&mut Self>, id: u64, kind: &str, out: Outcome, msgs: Vec<String>) {
+        let mut out = out;
+        let origin = self.rust().st.jobs.iter().find(|j| j.id == id).map(|j| j.tab).unwrap_or_else(|| self.rust().st.tab_id());
         let slot = {
             let st = self.as_mut().st();
             if st.asking == Some(id) {
@@ -949,6 +1032,25 @@ impl qobject::Backend {
             if let Some(view) = slot.view {
                 let err = if out.ok || out.message == "cancelled" { String::new() } else { out.message.clone() };
                 qobject::jobview_finish(&view, &err);
+            }
+        }
+        // apply the result to the tab the job was started from, without redrawing the shown tab
+        let back = self.rust().st.active;
+        let origin_idx = self.rust().st.tabs.iter().position(|t| t.id == origin);
+        let elsewhere = origin != self.rust().st.tab_id();
+        if elsewhere {
+            match origin_idx {
+                Some(i) => {
+                    let st = self.as_mut().st();
+                    st.store_active();
+                    st.load_active(i);
+                    st.suppress = true;
+                }
+                None => {
+                    // that tab was closed meanwhile
+                    out.open = None;
+                    out.reload = None;
+                }
             }
         }
         if let Some(pw) = out.password.clone() {
@@ -991,6 +1093,13 @@ impl qobject::Backend {
         }
         if let Some(tw) = out.temp {
             self.as_mut().watch_temp(tw);
+        }
+        if elsewhere && origin_idx.is_some() {
+            let st = self.as_mut().st();
+            st.store_active();
+            st.load_active(back);
+            st.suppress = false;
+            self.as_mut().publish_tabs();
         }
         let data = if out.data.is_empty() { serde_json::to_string(&msgs).unwrap_or_default() } else { out.data };
         let message = if !out.ok && out.message.is_empty() { "Operation failed".to_string() } else { out.message };
@@ -1091,6 +1200,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 impl qobject::Backend {
     pub fn startup(mut self: Pin<&mut Self>) -> QString {
+        self.as_mut().st().ensure_tab();
         let req = STARTUP.get().cloned().unwrap_or(json!({"mode": "browse"}));
         // A plain launch always starts in the home folder; a path argument (archive or folder) wins.
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
@@ -2176,6 +2286,71 @@ impl qobject::Backend {
             let _ = j.tx.send(Answer::Conflict(c, n));
         }
         rust.st.asking = None;
+    }
+
+    fn publish_tabs(mut self: Pin<&mut Self>) {
+        let st = &self.rust().st;
+        let list: Vec<Value> = st
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let title = if i == st.active { tab_title(&st.fs_dir, &st.stack) } else { tab_title(&t.fs_dir, &t.stack) };
+                json!({"id": t.id, "title": title, "active": i == st.active})
+            })
+            .collect();
+        self.as_mut().set_tabs(q(Value::Array(list).to_string()));
+    }
+
+    /// Opens a new tab showing the current location.
+    pub fn new_tab(mut self: Pin<&mut Self>) {
+        {
+            let st = self.as_mut().st();
+            st.store_active();
+            let current = &st.tabs[st.active];
+            let copy = Tab { id: st.next_tab + 1, fs_dir: current.fs_dir.clone(), stack: current.stack.clone() };
+            st.next_tab += 1;
+            let at = st.active + 1;
+            st.tabs.insert(at, copy);
+            st.load_active(at);
+        }
+        self.as_mut().rebuild();
+        self.select(&[]);
+    }
+
+    pub fn switch_tab(mut self: Pin<&mut Self>, index: i32) {
+        let i = index.max(0) as usize;
+        if i >= self.rust().st.tabs.len() || i == self.rust().st.active {
+            return;
+        }
+        {
+            let st = self.as_mut().st();
+            st.store_active();
+            st.load_active(i);
+        }
+        self.as_mut().rebuild();
+        self.select(&[]);
+    }
+
+    /// Closes a tab (the last one stays). Jobs started there still finish; their results are dropped.
+    pub fn close_tab(mut self: Pin<&mut Self>, index: i32) {
+        let i = index.max(0) as usize;
+        let n = self.rust().st.tabs.len();
+        if n <= 1 || i >= n {
+            return;
+        }
+        let was_active = i == self.rust().st.active;
+        {
+            let st = self.as_mut().st();
+            st.store_active();
+            st.tabs.remove(i);
+            let next = if was_active { i.min(st.tabs.len() - 1) } else if st.active > i { st.active - 1 } else { st.active };
+            st.load_active(next);
+        }
+        self.as_mut().rebuild();
+        if was_active {
+            self.select(&[]);
+        }
     }
 
     /// Cancels the job shown in the progress window.
