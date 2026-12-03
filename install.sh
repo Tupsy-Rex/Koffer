@@ -7,6 +7,7 @@ BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 install -Dm755 target/release/qrar "$BIN/qrar"
 install -Dm644 packaging/org.qrar.QRAR.desktop "$DATA/applications/org.qrar.QRAR.desktop"
+install -Dm644 packaging/org.qrar.QRAR.metainfo.xml "$DATA/metainfo/org.qrar.QRAR.metainfo.xml"
 install -Dm755 packaging/qrar-servicemenu.desktop "$DATA/kio/servicemenus/qrar.desktop"
 install -Dm755 packaging/qrar-extract-servicemenu.desktop "$DATA/kio/servicemenus/qrar-extract.desktop"
 # compiled translations (i18n/qrar_<locale>.ts -> .qm), if any exist

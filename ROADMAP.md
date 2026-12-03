@@ -11,7 +11,9 @@ Effort: **S** = an evening, **M** = a few days, **L** = a week or more.
 - ✅ **KDE-native:** 2.1 Plasma job tracker, 2.3 KWallet passwords, 2.8 preview pane
 - ✅ **Power features:** 2.10 compare, 2.11 checksums, 2.12 PAR2, 1.3 SFX (.sh), 1.5 convert
 - ✅ **Comfort and safety:** 1.2 edit comments, 1.6 volume sets, 1.8 list/icon views, 2.6 safety checks, 2.9 content search
-- ⏭ **Next:** 1.7 archive time options, 1.9 backup before modifying, 2.4 Flatpak-ready, 2.13 mount as folder, 2.16 scriptable CLI
+- ✅ **Scripting and data safety:** 2.16 scriptable CLI, 1.7 archive time options, 1.9 backup before modifying, AppStream metadata, portal warning fixed by the installed desktop entry
+- ⏸ **Blocked here:** 2.13 mount as folder (needs fuse-archive or archivemount, not in the configured repos), 2.4 Flatpak manifest (needs flatpak-builder to test)
+- ⏭ **Next:** 2.14 job queue, 2.15 tabs, 3.1 Rust ZIP engine, 3.2 multithreaded tar.zst/xz, 3.4 packaging (AUR PKGBUILD)
 
 ---
 

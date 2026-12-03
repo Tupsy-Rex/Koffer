@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.qrar.QRAR</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>QRAR</name>
+  <summary>Create, browse and extract archives</summary>
+  <developer id="org.qrar">
+    <name>QRAR contributors</name>
+  </developer>
+  <description>
+    <p>
+      QRAR is a toolbar-driven archive manager for KDE Plasma. It browses folders and archives in
+      one file list and puts the common jobs on big toolbar buttons: Add, Extract To, Test, View,
+      Delete, Find, Wizard, Info and Repair.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>7z, ZIP, TAR (gz, bz2, xz, zst) and everything 7-Zip can read, including RAR</li>
+      <li>Smart Extract Here, safety checks before extracting, and a free-space check</li>
+      <li>Preview pane, search inside archives with regular expressions, and archive comparison</li>
+      <li>Checksums (CRC32, SHA-256, BLAKE3), PAR2 recovery files, and archive conversion</li>
+      <li>Progress in the Plasma system tray, desktop notifications and KWallet passwords</li>
+      <li>Self-extracting .sh archives and a scriptable command line</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.qrar.QRAR.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+    <category>Archiving</category>
+  </categories>
+  <keywords>
+    <keyword>archive</keyword>
+    <keyword>zip</keyword>
+    <keyword>7z</keyword>
+    <keyword>rar</keyword>
+    <keyword>extract</keyword>
+    <keyword>compress</keyword>
+  </keywords>
+  <provides>
+    <binary>qrar</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-03">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>
