@@ -1,6 +1,7 @@
 extern crate cxx_qt_lib;
 
 mod bridge;
+mod cli;
 mod core;
 
 use serde_json::json;
@@ -17,6 +18,7 @@ Usage:
   qrar --extract-subdir ARCHIVES...  Extract each archive to a folder named after it
   qrar --extract-smart ARCHIVES...   Extract here; several top-level items get their own folder
   qrar --help
+
 ";
 
 fn absolute(p: &str) -> String {
@@ -28,12 +30,20 @@ fn absolute(p: &str) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // command line mode: no window, no Qt event loop
+    if args.first().map(|a| cli::COMMANDS.contains(&a.as_str())).unwrap_or(false) {
+        core::util::cleanup_stale();
+        core::ops::set_trash_fn(bridge::qobject::move_to_trash);
+        let code = cli::run(&args, &mut std::io::stdout());
+        core::util::cleanup_temp();
+        std::process::exit(code);
+    }
     let mut req = json!({"mode": "browse"});
     if let Some(first) = args.first() {
         let files: Vec<String> = args.iter().skip(1).map(|a| absolute(a)).collect();
         match first.as_str() {
             "-h" | "--help" => {
-                print!("{HELP}");
+                print!("{HELP}{}", cli::HELP);
                 return;
             }
             "--add" => req = json!({"mode": "add", "files": files}),
