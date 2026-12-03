@@ -283,6 +283,15 @@ ApplicationWindow {
     }
     Action { id: actJoin; text: qsTr("&Join volumes..."); icon.name: "merge"; onTriggered: backend.startJoin(root.sel()) }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
+    ActionGroup { id: viewGroup; exclusive: true }
+    Action { id: actViewDetails; text: qsTr("&Details"); shortcut: "Ctrl+1"; checkable: true; checked: table.viewMode === "details"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("details") }
+    Action { id: actViewList; text: qsTr("&List"); shortcut: "Ctrl+2"; checkable: true; checked: table.viewMode === "list"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("list") }
+    Action { id: actViewIcons; text: qsTr("&Icons"); shortcut: "Ctrl+3"; checkable: true; checked: table.viewMode === "icons"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("icons") }
+    function setViewMode(m) {
+        table.viewMode = m
+        backend.saveSettings(JSON.stringify({ viewMode: m }))
+        table.view().positionViewAtIndex(table.currentIndex, ListView.Contain)
+    }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
@@ -364,6 +373,12 @@ ApplicationWindow {
             MenuItem { action: actSettings }
             MenuSeparator {}
             MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+            Menu {
+                title: qsTr("&View")
+                MenuItem { action: actViewDetails }
+                MenuItem { action: actViewList }
+                MenuItem { action: actViewIcons }
+            }
             MenuItem { text: qsTr("&Preview pane") + "\tF9"; checkable: true; checked: root.previewOn; onTriggered: root.previewOn = !root.previewOn }
             MenuItem { text: qsTr("&Flat folders view"); checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
             MenuSeparator {}
@@ -839,6 +854,8 @@ ApplicationWindow {
         }
         refreshFavorites()
         root.previewOn = root.parseOr(backend.settings(), {}).previewPane === true
+        var vm = root.parseOr(backend.settings(), {}).viewMode
+        if (vm === "list" || vm === "icons") table.viewMode = vm
         table.forceActiveFocus()
     }
 
@@ -894,6 +911,27 @@ ApplicationWindow {
                     return true
                 },
                 function () {
+                    root.setViewMode("icons")
+                    return true
+                },
+                function () {
+                    var it = table.delegateItem(0)
+                    if (!it) return false
+                    check(it.name === ".." && table.view() !== null, "Icons view shows the folder")
+                    table.setCurrent(1, 0)
+                    check(table.selCount === 1 && table.selectedNames()[0] === backend.rowName(1), "clicking in Icons view selects that item")
+                    root.setViewMode("list")
+                    return true
+                },
+                function () {
+                    var it = table.delegateItem(1)
+                    if (!it) return false
+                    check(it.name === backend.rowName(1) && table.selCount === 1, "List view keeps the selection")
+                    root.setViewMode("details")
+                    return true
+                },
+                function () {
+                    if (!table.delegateItem(0)) return false
                     table.selectAll()
                     check(table.selCount === table.count - 1, "select all selects every item except '..'")
                     table.invertSelection()

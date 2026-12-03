@@ -8,6 +8,8 @@ import org.kde.kirigami as Kirigami
 FocusScope {
     id: ft
     property var model: null
+    // "details" (columns), "list" (small icons flowing in columns) or "icons" (large icon grid)
+    property string viewMode: "details"
     property int count: 0
     property bool inArchive: false
     property int sortColumn: 0
@@ -46,8 +48,10 @@ FocusScope {
         if (_cache.names === null) _cache.names = model ? JSON.parse(model.rowNames()) : []
         return _cache.names
     }
+    // The view currently shown.
+    function view() { return viewMode === "details" ? list : grid }
     // For the self-test: the instantiated delegate for row i (null if not created).
-    function delegateItem(i) { return list.itemAtIndex(i) }
+    function delegateItem(i) { return view().itemAtIndex(i) }
     function nameAt(i) { return model ? model.rowName(i) : "" }
     function upAt(i) { return model ? model.rowIsUp(i) : false }
     function dirAt(i) { return model ? model.rowIsDir(i) : false }
@@ -105,7 +109,7 @@ FocusScope {
         if (count === 0) return
         i = Math.max(0, Math.min(count - 1, i))
         currentIndex = i
-        list.positionViewAtIndex(i, ListView.Contain)
+        view().positionViewAtIndex(i, ListView.Contain)
         if (mods & Qt.ShiftModifier) {
             selectRange(anchorIndex, i)
         } else if (!(mods & Qt.ControlModifier)) {
@@ -131,12 +135,12 @@ FocusScope {
             currentIndex = idx
             anchorIndex = idx
             setSelection(names)
-            list.positionViewAtIndex(idx, ListView.Center)
+            view().positionViewAtIndex(idx, ListView.Center)
         } else {
             currentIndex = 0
             anchorIndex = 0
             clearSelection()
-            list.positionViewAtBeginning()
+            view().positionViewAtBeginning()
         }
         ft.forceActiveFocus()
     }
@@ -155,19 +159,65 @@ FocusScope {
     function startRename() {
         if (currentIndex >= count || upAt(currentIndex)) return
         var name = nameAt(currentIndex)
-        list.positionViewAtIndex(currentIndex, ListView.Contain)
-        var item = list.itemAtIndex(currentIndex)
+        view().positionViewAtIndex(currentIndex, ListView.Contain)
+        var item = view().itemAtIndex(currentIndex)
         if (!item) return
-        var p = item.mapToItem(ft, 22, 0)
+        var p = viewMode === "icons" ? item.mapToItem(ft, 0, item.height - rowHeight - 4) : item.mapToItem(ft, 22, 0)
         renameField.oldName = name
         renameField.text = name
         renameField.x = p.x
         renameField.y = p.y
-        renameField.width = Math.max(160, widths[0] - 24)
+        renameField.width = viewMode === "details" ? Math.max(160, widths[0] - 24) : Math.max(160, grid.cellWidth)
         renameField.visible = true
         renameField.forceActiveFocus()
         var dot = dirAt(currentIndex) ? -1 : name.lastIndexOf(".")
         renameField.select(0, dot > 0 ? dot : name.length)
+    }
+
+    // ---- mouse handling shared by all three views (ma = the delegate's MouseArea) ----
+    function rowPressed(ma, index, isSel, m) {
+        ft.forceActiveFocus()
+        renameField.visible = false
+        ma.pressAt = Qt.point(m.x, m.y)
+        ma.dragged = false
+        ma.pendingSingle = false
+        if (m.button === Qt.RightButton) {
+            if (!isSel) setCurrent(index, 0)
+            var p = ma.mapToItem(ft, m.x, m.y)
+            contextMenuRequested(p.x, p.y)
+            return
+        }
+        if (m.modifiers & Qt.ControlModifier) {
+            currentIndex = index
+            anchorIndex = index
+            toggle(index)
+        } else if (m.modifiers & Qt.ShiftModifier) {
+            setCurrent(index, Qt.ShiftModifier)
+        } else if (isSel && selCount > 1) {
+            ma.pendingSingle = true
+            currentIndex = index
+        } else {
+            setCurrent(index, 0)
+        }
+    }
+    function rowReleased(ma, index) {
+        if (ma.pendingSingle && !ma.dragged) setCurrent(index, 0)
+    }
+    function rowMoved(ma, index, isSel, isUp, m) {
+        if (!ma.pressed || ma.dragged || isUp || !(ma.pressedButtons & Qt.LeftButton)) return
+        if (Math.abs(m.x - ma.pressAt.x) + Math.abs(m.y - ma.pressAt.y) > 10) {
+            ma.dragged = true
+            if (!isSel) setCurrent(index, 0)
+            dragOutRequested()
+        }
+    }
+    function backgroundPressed(area, m) {
+        ft.forceActiveFocus()
+        if (!(m.modifiers & Qt.ControlModifier)) clearSelection()
+        if (m.button === Qt.RightButton) {
+            var p = area.mapToItem(ft, m.x, m.y)
+            contextMenuRequested(p.x, p.y)
+        }
     }
 
     function beginDrag(urls) {
@@ -202,11 +252,16 @@ FocusScope {
     Timer { id: typeTimer; interval: 900; onTriggered: ft.typed = "" }
 
     Keys.onPressed: (e) => {
-        var page = Math.max(1, Math.floor(list.height / rowHeight) - 1)
         var m = e.modifiers
+        var perRow = viewMode === "icons" ? Math.max(1, Math.floor(grid.width / grid.cellWidth)) : 1
+        var perCol = viewMode === "list" ? Math.max(1, Math.floor(grid.height / grid.cellHeight)) : 1
+        var page = viewMode === "details" ? Math.max(1, Math.floor(list.height / rowHeight) - 1)
+                 : viewMode === "icons" ? perRow * Math.max(1, Math.floor(grid.height / grid.cellHeight)) : perCol
         switch (e.key) {
-        case Qt.Key_Up: setCurrent(currentIndex - 1, m); break
-        case Qt.Key_Down: setCurrent(currentIndex + 1, m); break
+        case Qt.Key_Up: setCurrent(currentIndex - perRow, m); break
+        case Qt.Key_Down: setCurrent(currentIndex + perRow, m); break
+        case Qt.Key_Left: if (viewMode === "details") return; setCurrent(currentIndex - perCol, m); break
+        case Qt.Key_Right: if (viewMode === "details") return; setCurrent(currentIndex + perCol, m); break
         case Qt.Key_PageUp: setCurrent(currentIndex - page, m); break
         case Qt.Key_PageDown: setCurrent(currentIndex + page, m); break
         case Qt.Key_Home: setCurrent(0, m); break
@@ -243,6 +298,7 @@ FocusScope {
 
         Rectangle {
             id: header
+            visible: ft.viewMode === "details"
             Layout.fillWidth: true
             implicitHeight: ft.rowHeight + 2
             color: sys.button
@@ -307,10 +363,11 @@ FocusScope {
 
         ListView {
             id: list
+            visible: ft.viewMode === "details"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: ft.model
+            model: ft.viewMode === "details" ? ft.model : null
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.HorizontalAndVerticalFlick
             contentWidth: Math.max(width, ft.totalWidth)
@@ -324,16 +381,10 @@ FocusScope {
                 z: -1
                 color: sys.base
                 MouseArea {
+                    id: listBg
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onPressed: (m) => {
-                        ft.forceActiveFocus()
-                        if (!(m.modifiers & Qt.ControlModifier)) ft.clearSelection()
-                        if (m.button === Qt.RightButton) {
-                            var p = mapToItem(ft, m.x, m.y)
-                            ft.contextMenuRequested(p.x, p.y)
-                        }
-                    }
+                    onPressed: (m) => ft.backgroundPressed(listBg, m)
                 }
             }
 
@@ -408,41 +459,102 @@ FocusScope {
                     property point pressAt
                     property bool dragged: false
                     property bool pendingSingle: false
-                    onPressed: (m) => {
-                        ft.forceActiveFocus()
-                        renameField.visible = false
-                        pressAt = Qt.point(m.x, m.y)
-                        dragged = false
-                        pendingSingle = false
-                        if (m.button === Qt.RightButton) {
-                            if (!rowItem.isSel) ft.setCurrent(rowItem.index, 0)
-                            var p = mapToItem(ft, m.x, m.y)
-                            ft.contextMenuRequested(p.x, p.y)
-                            return
-                        }
-                        if (m.modifiers & Qt.ControlModifier) {
-                            ft.currentIndex = rowItem.index
-                            ft.anchorIndex = rowItem.index
-                            ft.toggle(rowItem.index)
-                        } else if (m.modifiers & Qt.ShiftModifier) {
-                            ft.setCurrent(rowItem.index, Qt.ShiftModifier)
-                        } else if (rowItem.isSel && ft.selCount > 1) {
-                            pendingSingle = true
-                            ft.currentIndex = rowItem.index
-                        } else {
-                            ft.setCurrent(rowItem.index, 0)
-                        }
-                    }
-                    onReleased: if (pendingSingle && !dragged) ft.setCurrent(rowItem.index, 0)
-                    onPositionChanged: (m) => {
-                        if (!pressed || dragged || rowItem.isUp || !(pressedButtons & Qt.LeftButton)) return
-                        if (Math.abs(m.x - pressAt.x) + Math.abs(m.y - pressAt.y) > 10) {
-                            dragged = true
-                            if (!rowItem.isSel) ft.setCurrent(rowItem.index, 0)
-                            ft.dragOutRequested()
-                        }
-                    }
+                    onPressed: (m) => ft.rowPressed(ma, rowItem.index, rowItem.isSel, m)
+                    onReleased: ft.rowReleased(ma, rowItem.index)
+                    onPositionChanged: (m) => ft.rowMoved(ma, rowItem.index, rowItem.isSel, rowItem.isUp, m)
                     onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(rowItem.name) }
+                }
+            }
+        }
+
+        // List and Icons views
+        GridView {
+            id: grid
+            visible: ft.viewMode !== "details"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: ft.viewMode !== "details" ? ft.model : null
+            flow: ft.viewMode === "list" ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
+            cellWidth: ft.viewMode === "list" ? 260 : 108
+            cellHeight: ft.viewMode === "list" ? ft.rowHeight : 96
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            Rectangle {
+                parent: grid
+                anchors.fill: parent
+                z: -1
+                color: sys.base
+                MouseArea {
+                    id: gridBg
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onPressed: (m) => ft.backgroundPressed(gridBg, m)
+                }
+            }
+
+            delegate: Item {
+                id: cellItem
+                required property int index
+                required property string name
+                required property bool isDir
+                required property bool isUp
+                required property string size
+                required property string iconName
+                required property bool encrypted
+                readonly property bool isSel: ft.selCount >= 0 && ft.selected[name] === true && !isUp
+                readonly property bool isCur: index === ft.currentIndex
+                readonly property bool big: ft.viewMode === "icons"
+                width: grid.cellWidth
+                height: grid.cellHeight
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    radius: 3
+                    color: cellItem.isSel ? sys.highlight : "transparent"
+                    border.width: cellItem.isCur && ft.activeFocus ? 1 : 0
+                    border.color: sys.highlight
+                }
+                Kirigami.Icon {
+                    source: cellItem.iconName
+                    width: cellItem.big ? 48 : 16
+                    height: width
+                    x: cellItem.big ? (parent.width - width) / 2 : 6
+                    y: cellItem.big ? 8 : (parent.height - height) / 2
+                    selected: cellItem.isSel
+                }
+                Label {
+                    x: cellItem.big ? 4 : 28
+                    y: cellItem.big ? 60 : 0
+                    width: parent.width - (cellItem.big ? 8 : 34)
+                    height: cellItem.big ? parent.height - 62 : parent.height
+                    verticalAlignment: cellItem.big ? Text.AlignTop : Text.AlignVCenter
+                    horizontalAlignment: cellItem.big ? Text.AlignHCenter : Text.AlignLeft
+                    text: cellItem.name + (cellItem.encrypted ? "*" : "")
+                    wrapMode: cellItem.big ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
+                    maximumLineCount: cellItem.big ? 2 : 1
+                    elide: Text.ElideMiddle
+                    color: cellItem.isSel ? sys.highlightedText : sys.text
+                }
+                MouseArea {
+                    id: gma
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    property point pressAt
+                    property bool dragged: false
+                    property bool pendingSingle: false
+                    onPressed: (m) => ft.rowPressed(gma, cellItem.index, cellItem.isSel, m)
+                    onReleased: ft.rowReleased(gma, cellItem.index)
+                    onPositionChanged: (m) => ft.rowMoved(gma, cellItem.index, cellItem.isSel, cellItem.isUp, m)
+                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(cellItem.name) }
+                    ToolTip.visible: containsMouse && cellItem.big && !cellItem.isUp
+                    ToolTip.delay: 800
+                    ToolTip.text: cellItem.name + (cellItem.isDir ? "" : "\n" + cellItem.size + " " + qsTr("bytes"))
+                    hoverEnabled: cellItem.big
                 }
             }
         }
