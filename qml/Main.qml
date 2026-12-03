@@ -69,17 +69,30 @@ ApplicationWindow {
         if (paths.length === 0) return
         addDialog.openWith(parseOr(backend.addDefaults("[]", JSON.stringify(paths)), {}))
     }
-    function doExtract(confirm) {
-        var names = backend.inArchive ? table.selectedNames() : table.targetNames()
-        if (!backend.inArchive) {
-            var archives = []
-            for (var i = 0; i < names.length; i++) if (backend.isArchiveName(names[i])) archives.push(names[i])
-            if (archives.length === 0) {
-                messages.showText("QRAR", "Select one or more archives to extract.", false)
-                return
-            }
-            names = archives
+    // Selected archives in folder mode (null + message when there are none).
+    function selectedArchives() {
+        var names = table.targetNames(), archives = []
+        for (var i = 0; i < names.length; i++) if (backend.isArchiveName(names[i])) archives.push(names[i])
+        if (archives.length === 0) {
+            messages.showText("QRAR", qsTr("Select one or more archives to extract."), false)
+            return null
         }
+        return archives
+    }
+    // Smart Extract Here: one top-level item goes next to the archive, several get their own folder.
+    function doExtractSmart() {
+        var names = []
+        if (!backend.inArchive) {
+            names = selectedArchives()
+            if (names === null) return
+        }
+        var sets = parseOr(backend.settings(), {})
+        root.lastExtract = { openAfter: !!sets.openAfterExtract, deleteArchive: 0 }
+        backend.startExtract(JSON.stringify(names), JSON.stringify({ dest: "", smart: true, update: 0, overwrite: sets.overwrite || 0, paths: 0, keepBroken: false, subfolders: false }))
+    }
+    function doExtract(confirm) {
+        var names = backend.inArchive ? table.selectedNames() : selectedArchives()
+        if (names === null) return
         var d = parseOr(backend.extractDefaults(JSON.stringify(names)), {})
         if (confirm) extractDialog.openFor(names, d)
         else {
@@ -164,6 +177,7 @@ ApplicationWindow {
 
     Action { id: actAdd; text: qsTr("&Add"); icon.name: "archive-insert"; shortcut: "Alt+A"; onTriggered: root.doAdd() }
     Action { id: actExtract; text: qsTr("&Extract To"); icon.name: "archive-extract"; shortcut: "Alt+E"; onTriggered: root.doExtract(true) }
+    Action { id: actExtractSmart; text: qsTr("Extract &here (smart)"); icon.name: "archive-extract"; shortcut: "Alt+H"; onTriggered: root.doExtractSmart() }
     Action { id: actExtractNow; text: qsTr("Extract &without confirmation"); icon.name: "archive-extract"; shortcut: "Alt+W"; onTriggered: root.doExtract(false) }
     Action { id: actTest; text: qsTr("&Test"); icon.name: "checkmark"; shortcut: "Alt+T"; onTriggered: backend.startTest(root.sel()) }
     Action { id: actView; text: qsTr("&View"); icon.name: "document-preview"; shortcut: "Alt+V"; onTriggered: root.doView() }
@@ -218,6 +232,8 @@ ApplicationWindow {
             MenuItem { action: actRename; text: qsTr("Rename file") }
             MenuSeparator {}
             MenuItem { action: actExtractNow }
+        MenuItem { action: actExtractSmart }
+            MenuItem { action: actExtractSmart }
             MenuItem { action: actInfo; text: qsTr("Show information") }
         }
         Menu {
@@ -571,6 +587,11 @@ ApplicationWindow {
                 dest: dirOf(files[0]), update: 0, overwrite: sets.overwrite || 0, paths: 0,
                 keepBroken: false, subfolders: s.mode === "extractsub"
             }))
+        } else if (s.mode === "extractsmart" && files.length) {
+            backend.navigate(dirOf(files[0]))
+            var ss = root.parseOr(backend.settings(), {})
+            root.lastExtract = { openAfter: false, deleteArchive: 0 }
+            backend.startExtract(JSON.stringify(files), JSON.stringify({ dest: "", smart: true, update: 0, overwrite: ss.overwrite || 0, paths: 0, keepBroken: false, subfolders: false }))
         } else if (s.mode === "selftest") {
             selftest.start(s.path)
         } else if (root.headless) {
@@ -592,6 +613,7 @@ ApplicationWindow {
         property bool jobDone: false
         property bool jobOk: false
         property string jobMessage: ""
+        property string jobData: ""
 
         function check(cond, msg) {
             if (!cond) failures.push(msg)
@@ -612,6 +634,7 @@ ApplicationWindow {
                 selftest.jobDone = true
                 selftest.jobOk = ok
                 selftest.jobMessage = message
+                selftest.jobData = data
             }
         }
         Timer { id: stepper; interval: 100; repeat: true; onTriggered: selftest.tick() }
@@ -718,6 +741,14 @@ ApplicationWindow {
                     if (!jobDone) return false
                     check(jobOk, "test job reports no errors " + jobMessage)
                     closeAll()
+                    resetJob()
+                    backend.startExtract('["demo.7z"]', JSON.stringify({ dest: "", smart: true, update: 0, overwrite: 2, paths: 0, keepBroken: false, subfolders: false }))
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    var d = root.parseOr(jobData, {})
+                    check(jobOk && d.dest === dir, "smart extract puts a single-folder archive next to it")
                     return true
                 }
             ]

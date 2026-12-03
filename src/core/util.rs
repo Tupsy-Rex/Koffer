@@ -236,6 +236,31 @@ pub fn cleanup_temp() {
     }
 }
 
+/// Bytes available to unprivileged users on the filesystem holding `p`.
+pub fn free_space(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs only writes into the zeroed struct we pass.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    Some(s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// Errors with a readable message when `needed` bytes will not fit in `dir`.
+pub fn check_space(needed: u64, dir: &Path) -> Result<(), String> {
+    match free_space(dir) {
+        Some(avail) if needed > avail => Err(format!(
+            "Not enough free space in {}: {} needed, {} available.",
+            dir.display(),
+            human(needed),
+            human(avail)
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub fn file_name_of(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string())
 }

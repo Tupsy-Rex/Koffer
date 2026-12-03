@@ -1191,8 +1191,9 @@ impl qobject::Backend {
                 return;
             }
         };
+        let smart = raw["smart"].as_bool().unwrap_or(false);
         // remember destination + choices
-        {
+        if !smart {
             let st = self.as_mut().st();
             let mut hist: Vec<Value> = st.settings["destHistory"].as_array().cloned().unwrap_or_default();
             hist.retain(|h| h.as_str() != Some(o.dest.as_str()));
@@ -1212,8 +1213,16 @@ impl qobject::Backend {
         let dest = o.dest.clone();
         if let Some(lv) = self.top() {
             let mut arc = lv.arc.clone();
-            let base = lv.dir.clone();
-            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let mut o = o;
+            let (base, sel) = if smart {
+                // whole archive, next to the real archive file (nested archives: the current folder)
+                let real = if arc.path.starts_with(util::temp_root()) { self.rust().st.fs_dir.join(arc.name()) } else { arc.path.clone() };
+                o.dest = ops::smart_dest(&arc.index, &real).to_string_lossy().to_string();
+                (String::new(), Vec::new())
+            } else {
+                (lv.dir.clone(), names.iter().map(|n| self.arc_path_of(n)).collect())
+            };
+            let dest = o.dest.clone();
             let name = arc.name();
             self.spawn_job("extract", format!("Extracting from {name}"), format!("Extracting from {name}"), move |ctx| {
                 let r = ops::extract(ctx, &mut arc, &sel, &base, &o);
@@ -1233,6 +1242,7 @@ impl qobject::Backend {
         let title = if archives.len() == 1 { format!("Extracting from {}", util::file_name_of(&archives[0])) } else { format!("Extracting {} archives", archives.len()) };
         self.spawn_job("extract", title.clone(), title, move |ctx| {
             let mut failures = Vec::new();
+            let mut dests: Vec<String> = Vec::new();
             for a in &archives {
                 if ctx.cancelled() {
                     return fail(OpError::Cancelled);
@@ -1241,7 +1251,13 @@ impl qobject::Backend {
                 if subfolders {
                     opts.dest = Path::new(&o.dest).join(util::strip_archive_ext(&util::file_name_of(a))).to_string_lossy().to_string();
                 }
-                let r = ops::open(ctx, a).and_then(|mut arc| ops::extract(ctx, &mut arc, &[], "", &opts));
+                let r = ops::open(ctx, a).and_then(|mut arc| {
+                    if smart {
+                        opts.dest = ops::smart_dest(&arc.index, a).to_string_lossy().to_string();
+                    }
+                    dests.push(opts.dest.clone());
+                    ops::extract(ctx, &mut arc, &[], "", &opts)
+                });
                 match r {
                     Ok(()) => {
                         if delete_archive && !ops::trash(a) {
@@ -1252,6 +1268,7 @@ impl qobject::Backend {
                     Err(e) => failures.push(format!("{}: {e}", util::file_name_of(a))),
                 }
             }
+            let dest = if smart { dests.first().cloned().unwrap_or(dest) } else { dest };
             let data = json!({"dest": dest, "archives": archives.iter().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>()}).to_string();
             if failures.is_empty() {
                 Outcome { ok: true, refresh: true, data, ..Default::default() }
@@ -1266,9 +1283,11 @@ impl qobject::Backend {
         if let Some(lv) = self.top() {
             let mut arc = lv.arc.clone();
             let name = arc.name();
-            self.spawn_job("test", format!("Testing {name}"), format!("Testing {name}"), move |ctx| match ops::test(ctx, &mut arc) {
-                Ok(true) => Outcome { ok: true, message: "No errors found in the tested archive.".into(), password: arc.password, ..Default::default() },
-                Ok(false) => Outcome { ok: false, message: "Errors were found in the tested archive.".into(), password: arc.password, ..Default::default() },
+            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let what = if sel.is_empty() { "the tested archive" } else { "the tested files" };
+            self.spawn_job("test", format!("Testing {name}"), format!("Testing {name}"), move |ctx| match ops::test(ctx, &mut arc, &sel) {
+                Ok(true) => Outcome { ok: true, message: format!("No errors found in {what}."), password: arc.password, ..Default::default() },
+                Ok(false) => Outcome { ok: false, message: format!("Errors were found in {what}."), password: arc.password, ..Default::default() },
                 Err(e) => fail(e),
             });
             return;
@@ -1281,7 +1300,7 @@ impl qobject::Backend {
         self.spawn_job("test", "Testing archives".into(), "Testing archives".into(), move |ctx| {
             let mut bad = 0;
             for a in &archives {
-                match ops::open(ctx, a).and_then(|mut arc| ops::test(ctx, &mut arc)) {
+                match ops::open(ctx, a).and_then(|mut arc| ops::test(ctx, &mut arc, &[])) {
                     Ok(true) => {}
                     Ok(false) => bad += 1,
                     Err(OpError::Cancelled) => return fail(OpError::Cancelled),

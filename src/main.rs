@@ -15,6 +15,7 @@ Usage:
   qrar --extract ARCHIVES...       Show the \"Extraction path and options\" dialog
   qrar --extract-here ARCHIVES...  Extract next to the archive
   qrar --extract-subdir ARCHIVES...  Extract each archive to a folder named after it
+  qrar --extract-smart ARCHIVES...   Extract here; several top-level items get their own folder
   qrar --help
 ";
 
@@ -43,6 +44,7 @@ fn main() {
             "--extract" => req = json!({"mode": "extract", "files": files}),
             "--extract-here" => req = json!({"mode": "extracthere", "files": files}),
             "--extract-subdir" => req = json!({"mode": "extractsub", "files": files}),
+            "--extract-smart" => req = json!({"mode": "extractsmart", "files": files}),
             "--selftest" => req = json!({"mode": "selftest", "path": files.first().cloned().unwrap_or_default()}),
             p => req = json!({"mode": "browse", "path": absolute(p)}),
         }

@@ -59,7 +59,8 @@ fn roundtrip(fmt: &str, name: &str) {
     ops::extract(&ctx, &mut o2, &["sub/b.txt".into()], "sub", &ren).unwrap();
     assert!(out.join("b(1).txt").exists());
     // test
-    assert!(ops::test(&ctx, &mut o2).unwrap(), "{fmt}: test");
+    assert!(ops::test(&ctx, &mut o2, &[]).unwrap(), "{fmt}: test");
+    assert!(ops::test(&ctx, &mut o2, &["sub".into()]).unwrap(), "{fmt}: test selection");
     // rename + delete
     ops::rename(&ctx, &mut o2, "sub", "renamed").unwrap();
     let mut o3 = ops::open(&ctx, &arc).unwrap();
@@ -97,3 +98,31 @@ fn password_flow() {
     ops::extract(&ctx, &mut o, &[], "", &opts).unwrap();
     assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
 }
+
+#[test]
+fn smart_extract_destination() {
+    use super::entry::{Entry, Index};
+    let d = util::new_temp_dir("smart");
+    let arc = d.join("photos.tar.gz");
+    let one = Index::new(vec![Entry { path: "photos/a.jpg".into(), ..Default::default() }]);
+    assert_eq!(ops::smart_dest(&one, &arc), d, "single top-level folder goes next to the archive");
+    let single_file = Index::new(vec![Entry { path: "a.jpg".into(), ..Default::default() }]);
+    assert_eq!(ops::smart_dest(&single_file, &arc), d, "single file goes next to the archive");
+    let many = Index::new(vec![
+        Entry { path: "a.jpg".into(), ..Default::default() },
+        Entry { path: "b.jpg".into(), ..Default::default() },
+    ]);
+    assert_eq!(ops::smart_dest(&many, &arc), d.join("photos"), "several items get their own folder");
+    fs::create_dir_all(d.join("photos")).unwrap();
+    assert_eq!(ops::smart_dest(&many, &arc), d.join("photos(1)"), "never mixes into an existing folder");
+}
+
+#[test]
+fn free_space_check() {
+    let d = util::new_temp_dir("space");
+    assert!(util::free_space(&d).unwrap() > 0);
+    assert!(util::check_space(1, &d).is_ok());
+    let err = util::check_space(u64::MAX / 2, &d).unwrap_err();
+    assert!(err.starts_with("Not enough free space"), "{err}");
+}
+

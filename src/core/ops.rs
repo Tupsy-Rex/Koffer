@@ -401,6 +401,8 @@ fn merge_dir(ctx: &Ctx, src: &Path, dst: &Path, o: &ExtractOpts, st: &mut MergeS
 pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &ExtractOpts) -> OpResult<()> {
     let dest = PathBuf::from(&o.dest);
     std::fs::create_dir_all(&dest).map_err(|e| OpError::Failed(format!("Cannot create {}: {e}", dest.display())))?;
+    let needed: u64 = arc.index.under(sel).filter(|e| !e.is_dir).map(|e| e.size).sum();
+    util::check_space(needed, &dest).map_err(OpError::Failed)?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let staging = dest.join(format!(".qrar-extract-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     util::register_temp(&staging);
@@ -434,6 +436,17 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
     }
 }
 
+/// Smart "Extract Here": a single top-level item lands right next to the archive; several items
+/// go into a new folder named after the archive (made unique if that name is taken).
+pub fn smart_dest(index: &Index, archive: &Path) -> PathBuf {
+    let dir = archive.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    if index.children("").len() <= 1 {
+        dir
+    } else {
+        util::unique_path(&dir.join(util::strip_archive_ext(&util::file_name_of(archive))))
+    }
+}
+
 /// Extracts to a fresh temp folder with full paths; returns that folder.
 pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<PathBuf> {
     let dir = util::new_temp_dir("view");
@@ -441,22 +454,32 @@ pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<Pat
     Ok(dir)
 }
 
-/// Tests archive integrity. Problems are reported through `ctx.msg`; returns Ok(true) when clean.
-pub fn test(ctx: &Ctx, arc: &mut Opened) -> OpResult<bool> {
+/// Tests archive integrity of `sel` (archive paths; empty = everything).
+/// Problems are reported through `ctx.msg`; returns Ok(true) when clean.
+pub fn test(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<bool> {
     match reader_for(&arc.path) {
         Tool::Tar => {
-            tarfmt::test(ctx, &arc.path)?;
+            tarfmt::test(ctx, &arc.path, sel)?;
             Ok(ctx.messages().is_empty())
         }
         _ => {
             let exe = seven()?.to_path_buf();
-            let needs = arc.index.any_encrypted();
+            let needs = arc.index.under(sel).any(|e| e.encrypted);
             let archive = arc.path.to_string_lossy().to_string();
+            let list = if sel.is_empty() {
+                None
+            } else {
+                let files: Vec<String> = arc.index.under(sel).filter(|e| !e.synthetic).map(|e| e.path.clone()).collect();
+                Some(write_list(&files)?)
+            };
             let r = run_with_password(ctx, arc, needs, |pw| {
-                let mut a = vec!["t".to_string()];
+                let mut a = vec!["t".to_string(), "-spd".into()];
                 a.extend(common_args());
                 a.extend(pw_arg(pw));
                 a.push(archive.clone());
+                if let Some(l) = &list {
+                    a.push(format!("@{}", l.display()));
+                }
                 (exe.clone(), a, None)
             })?;
             for e in &r.errors {
@@ -651,7 +674,7 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
         if opened.password.is_none() {
             opened.password = pw.clone();
         }
-        if !test(ctx, &mut opened)? {
+        if !test(ctx, &mut opened, &[])? {
             return Err(OpError::Failed("Errors were found while testing the new archive. Source files were not deleted.".into()));
         }
     }

@@ -151,7 +151,7 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
     Ok(())
 }
 
-pub fn test(ctx: &Ctx, path: &Path) -> OpResult<()> {
+pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<()> {
     let comp = comp_for(path).unwrap_or(Comp::None);
     let total = std::fs::metadata(path)?.len().max(1);
     let counter = Arc::new(AtomicU64::new(0));
@@ -166,6 +166,9 @@ pub fn test(ctx: &Ctx, path: &Path) -> OpResult<()> {
             }
         };
         let p = e.path().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        if !selected(&normalize(&p), sel) {
+            continue;
+        }
         ctx.progress((counter.load(Ordering::Relaxed) * 100 / total) as u32, &p);
         if let Err(x) = io::copy(&mut e, &mut io::sink()) {
             ctx.msg(format!("{p}: {x}"));
