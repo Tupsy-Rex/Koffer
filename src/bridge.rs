@@ -31,6 +31,7 @@ pub mod qobject {
         fn wallet_available() -> bool;
         fn wallet_read(key: &str) -> String;
         fn wallet_write(key: &str, value: &str) -> bool;
+        fn set_window_blur(enabled: bool);
     }
 
     #[auto_cxx_name]
@@ -56,6 +57,7 @@ pub mod qobject {
         #[qproperty(bool, sort_ascending)]
         #[qproperty(bool, show_hidden)]
         #[qproperty(bool, flat_view)]
+        #[qproperty(bool, translucent)]
         #[qproperty(QString, jobs)]
         #[qproperty(QString, tabs)]
         type Backend = super::BackendRust;
@@ -183,6 +185,8 @@ pub mod qobject {
         fn settings(self: &Backend) -> QString;
         #[qinvokable]
         fn save_settings(self: Pin<&mut Backend>, json: &QString);
+        #[qinvokable]
+        fn apply_window_effects(self: &Backend);
         #[qinvokable]
         fn update_temp(self: Pin<&mut Backend>, info: &QString);
         #[qinvokable]
@@ -448,6 +452,7 @@ pub struct BackendRust {
     sort_ascending: bool,
     show_hidden: bool,
     flat_view: bool,
+    translucent: bool,
     jobs: QString,
     tabs: QString,
     st: State,
@@ -459,6 +464,7 @@ impl Default for BackendRust {
         ops::set_backup(settings["backupArchives"].as_bool().unwrap_or(false));
         let show_hidden = settings["showHidden"].as_bool().unwrap_or(false);
         let flat_view = settings["flatView"].as_bool().unwrap_or(false);
+        let translucent = settings["translucent"].as_bool().unwrap_or(false);
         BackendRust {
             location: QString::default(),
             title: q("QRAR"),
@@ -478,6 +484,7 @@ impl Default for BackendRust {
             sort_ascending: true,
             show_hidden,
             flat_view,
+            translucent,
             jobs: q("[]"),
             tabs: q("[]"),
             st: State { settings, ..Default::default() },
@@ -499,7 +506,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false, "translucent": false
     });
     if !v.is_object() {
         v = json!({});
@@ -2510,13 +2517,19 @@ impl qobject::Backend {
             }
         }
         ops::set_backup(self.rust().st.settings["backupArchives"].as_bool().unwrap_or(false));
-        let (h, f) = {
+        let (h, f, t) = {
             let s = &self.rust().st.settings;
-            (s["showHidden"].as_bool().unwrap_or(false), s["flatView"].as_bool().unwrap_or(false))
+            (s["showHidden"].as_bool().unwrap_or(false), s["flatView"].as_bool().unwrap_or(false), s["translucent"].as_bool().unwrap_or(false))
         };
         self.as_mut().set_show_hidden(h);
         self.as_mut().set_flat_view(f);
+        self.as_mut().set_translucent(t);
+        qobject::set_window_blur(t);
         self.rebuild();
+    }
+
+    pub fn apply_window_effects(&self) {
+        qobject::set_window_blur(self.translucent);
     }
 
     pub fn match_mask(&self, mask: &QString) -> QString {

@@ -14,6 +14,11 @@
 #include <QMimeDatabase>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QQuickWindow>
+#include <QWindow>
+#ifdef QRAR_HAVE_KWINDOWSYSTEM
+#include <KWindowEffects>
+#endif
 #include <QLocale>
 #include <QStandardPaths>
 #include <QTranslator>
@@ -45,6 +50,8 @@ int32_t qrar_run(bool headless)
     }
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+    // Lets the main window go translucent when the frosted setting is on.
+    QQuickWindow::setDefaultAlphaBuffer(true);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("headless"), headless}});
     engine.loadFromModule("org.qrar.app", "Main");
@@ -235,4 +242,15 @@ bool wallet_write(rust::Str key, rust::Str value)
     m << h << kWalletFolder << qs(key) << qs(value) << kAppId;
     QDBusReply<int> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 5000);
     return r.isValid() && r.value() == 0;
+}
+
+void set_window_blur(bool enabled)
+{
+#ifdef QRAR_HAVE_KWINDOWSYSTEM
+    for (QWindow *w : QGuiApplication::topLevelWindows())
+        if (w->objectName() == QLatin1String("qrarMain"))
+            KWindowEffects::enableBlurBehind(w, enabled);
+#else
+    Q_UNUSED(enabled);
+#endif
 }

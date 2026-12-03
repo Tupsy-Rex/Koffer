@@ -25,3 +25,5 @@ rust::String wallet_read(rust::Str key);
 bool wallet_write(rust::Str key, rust::Str value);
 // Local file paths currently on the clipboard, newline separated.
 rust::String clipboard_paths();
+// Asks the compositor to blur behind the main window (objectName "qrarMain"). No-op without KWindowSystem.
+void set_window_blur(bool enabled);

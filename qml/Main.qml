@@ -19,6 +19,11 @@ ApplicationWindow {
     minimumWidth: 560
     minimumHeight: 360
     title: backend.title
+    objectName: "qrarMain"
+    // Frosted mode: the window paints a see-through tint and KWin blurs what is behind it.
+    color: backend.translucent ? Qt.rgba(sys.window.r, sys.window.g, sys.window.b, 0.6) : sys.window
+    // the blur request needs a real (shown) window, so repeat it once the window is visible
+    onVisibleChanged: if (visible) backend.applyWindowEffects()
 
     SystemPalette { id: sys; colorGroup: SystemPalette.Active }
 
@@ -319,6 +324,7 @@ ApplicationWindow {
     // ---------- menus ----------
 
     menuBar: MenuBar {
+        background.opacity: backend.translucent ? 0 : 1
         Menu {
             title: qsTr("&File")
             MenuItem { action: actOpen }
@@ -425,6 +431,7 @@ ApplicationWindow {
         spacing: 0
         ToolBar {
             Layout.fillWidth: true
+            background.opacity: backend.translucent ? 0 : 1
             RowLayout {
                 spacing: 2
                 Repeater {
@@ -535,6 +542,7 @@ ApplicationWindow {
         FileTable {
             id: table
             SplitView.fillWidth: true
+            bgAlpha: backend.translucent ? 0.35 : 1
             model: backend
             count: backend.count
             inArchive: backend.inArchive
@@ -665,6 +673,7 @@ ApplicationWindow {
     }
 
     footer: ToolBar {
+        background.opacity: backend.translucent ? 0 : 1
         RowLayout {
             anchors.fill: parent
             spacing: 6
@@ -889,6 +898,7 @@ ApplicationWindow {
     // ---------- startup / command line ----------
 
     Component.onCompleted: {
+        backend.applyWindowEffects()
         root.startup = root.parseOr(backend.startup(), { mode: "browse" })
         var s = root.startup
         var files = s.files || []
@@ -1039,6 +1049,11 @@ ApplicationWindow {
                     return true
                 },
                 function () {
+                    // frosted mode: on makes the window and list see-through, off restores them
+                    backend.saveSettings(JSON.stringify({ translucent: true }))
+                    check(backend.translucent && table.bgAlpha < 1 && root.color.a < 1, "frosted mode makes the window and the list translucent")
+                    backend.saveSettings(JSON.stringify({ translucent: false }))
+                    check(!backend.translucent && table.bgAlpha === 1 && root.color.a === 1, "turning frosted mode off restores an opaque window")
                     root.setViewMode("icons")
                     return true
                 },

@@ -39,6 +39,9 @@ FocusScope {
     signal groupKey(string kind)
 
     SystemPalette { id: sys; colorGroup: SystemPalette.Active }
+    // Below 1 in frosted mode so the blurred desktop shows through the list.
+    property real bgAlpha: 1
+    function bg(c) { return bgAlpha >= 1 ? c : Qt.rgba(c.r, c.g, c.b, bgAlpha) }
     FontMetrics { id: fontMetrics }
 
     // Model access: `model` is the Rust Backend (a QAbstractListModel).
@@ -298,7 +301,7 @@ FocusScope {
             visible: ft.viewMode === "details"
             Layout.fillWidth: true
             implicitHeight: ft.rowHeight + 2
-            color: sys.button
+            color: ft.bg(sys.button)
             clip: true
             Row {
                 x: -list.contentX
@@ -376,7 +379,7 @@ FocusScope {
                 parent: list
                 anchors.fill: parent
                 z: -1
-                color: sys.base
+                color: ft.bg(sys.base)
                 MouseArea {
                     id: listBg
                     anchors.fill: parent
@@ -404,7 +407,7 @@ FocusScope {
                 readonly property bool isCur: index === ft.currentIndex
                 width: list.contentWidth
                 height: ft.rowHeight
-                color: isSel ? sys.highlight : (index % 2 ? sys.alternateBase : sys.base)
+                color: isSel ? sys.highlight : ft.bg(index % 2 ? sys.alternateBase : sys.base)
 
                 Rectangle {
                     anchors.fill: parent
@@ -484,7 +487,7 @@ FocusScope {
                 parent: grid
                 anchors.fill: parent
                 z: -1
-                color: sys.base
+                color: ft.bg(sys.base)
                 MouseArea {
                     id: gridBg
                     anchors.fill: parent
