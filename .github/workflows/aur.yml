@@ -27,4 +27,5 @@ jobs:
       - name: namcap
         run: |
           namcap /build/PKGBUILD
-          namcap /build/*.pkg.tar.zst
+          # the split -debug package's symlinks point into the main package, so check only that
+          for p in /build/*.pkg.tar.zst; do case "$p" in *-debug-*) ;; *) namcap "$p" ;; esac; done

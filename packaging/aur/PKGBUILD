@@ -9,6 +9,8 @@ pkgdesc="Toolbar-driven archive manager for KDE Plasma, written in Rust"
 arch=('x86_64')
 url="https://github.com/OWNER/Koffer"
 license=('GPL-3.0-or-later')
+# qqc2-desktop-style (QML style plugin) and 7zip (run as a program) are used at runtime;
+# namcap cannot see that and reports them as possibly unneeded.
 depends=('qt6-base' 'qt6-declarative' 'kirigami' 'qqc2-desktop-style' 'kwindowsystem' '7zip'
          'xz' 'bzip2' 'libstdc++' 'libgcc' 'glibc' 'hicolor-icon-theme')
 makedepends=('git' 'rust' 'pkgconf')
