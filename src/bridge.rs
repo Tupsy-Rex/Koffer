@@ -943,11 +943,10 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 impl qobject::Backend {
     pub fn startup(mut self: Pin<&mut Self>) -> QString {
         let req = STARTUP.get().cloned().unwrap_or(json!({"mode": "browse"}));
-        let last = self.rust().st.settings["lastDir"].as_str().unwrap_or("").to_string();
+        // A plain launch always starts in the home folder; a path argument (archive or folder) wins.
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
         let start = match req["path"].as_str() {
             Some(p) => expand(p),
-            None if !last.is_empty() && Path::new(&last).is_dir() => PathBuf::from(last),
             None => home,
         };
         if start.is_file() {
