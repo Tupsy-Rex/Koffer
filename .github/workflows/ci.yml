@@ -24,7 +24,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ hashFiles('Cargo.lock') }}
+          # build outputs hold absolute paths: never share them across repo names/paths
+          key: cargo-${{ github.repository }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build
         run: cargo build --release --locked
