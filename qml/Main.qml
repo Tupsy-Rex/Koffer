@@ -328,6 +328,25 @@ ApplicationWindow {
         Menu {
             title: qsTr("&File")
             MenuItem { action: actOpen }
+            Menu {
+                id: recentMenu
+                title: qsTr("&Recent archives")
+                icon.name: "document-open-recent"
+                onAboutToShow: root.recentList = root.parseOr(backend.recentArchives(), [])
+                Instantiator {
+                    model: root.recentList
+                    delegate: MenuItem {
+                        required property var modelData
+                        text: modelData.substring(modelData.lastIndexOf("/") + 1) + "  —  " + modelData.substring(0, modelData.lastIndexOf("/"))
+                        icon.name: "package-x-generic"
+                        onTriggered: backend.navigate(modelData)
+                    }
+                    onObjectAdded: (index, object) => recentMenu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => recentMenu.removeItem(object)
+                }
+                MenuSeparator {}
+                MenuItem { text: qsTr("&Clear list"); enabled: root.recentList.length > 0; onTriggered: { backend.clearRecent(); root.recentList = [] } }
+            }
             MenuItem { action: actNewTab }
             MenuItem { action: actCloseTab }
             MenuItem { action: actPassword }
@@ -421,6 +440,14 @@ ApplicationWindow {
             MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
             MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText("About Koffer", "Koffer 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
         }
+    }
+
+    property var recentList: []
+    Timer { id: exitTimer; interval: root.startup.exitAfterMs || 0; onTriggered: Qt.quit() }
+    Connections {
+        target: Qt.application
+        // remember open tabs for "restore session" (normal windowed use only)
+        function onAboutToQuit() { if (root.startup.mode === "browse" && !root.headless) backend.saveSession() }
     }
 
     readonly property string shortcutHelp: "Alt+A\tAdd files to archive\nAlt+E\tExtract to the specified folder\nAlt+W\tExtract without confirmation\nAlt+T\tTest archived files\nAlt+V\tView file\nDel\tDelete files\nF2\tRename\nF3\tFind files\nAlt+I\tShow information\nAlt+R\tRepair archive\nAlt+Z\tWizard\nAlt+B\tBenchmark\nEnter\tOpen folder / archive / file\nBackspace\tUp one level\nInsert\tSelect and move down\nSpace\tToggle selection\nGray + / - / *\tSelect / deselect / invert group\nCtrl+A\tSelect all\nCtrl+C / Ctrl+V\tCopy / paste files\nCtrl+O\tOpen archive\nCtrl+P\tSet default password\nCtrl+F\tAdd to favorites\nCtrl+S\tSettings\nF5\tRefresh\nF7\tCreate a new folder"
@@ -950,9 +977,16 @@ ApplicationWindow {
             selftest.start(s.path)
         } else if (s.mode === "bench") {
             bench.start(s.path)
+        } else if (s.session && s.session.length) {
+            for (var t = 0; t < s.session.length; t++) {
+                if (t > 0) backend.newTab()
+                backend.navigate(s.session[t])
+            }
+            root.switchTab(s.sessionActive || 0)
         } else if (root.headless) {
             Qt.quit()
         }
+        if (s.exitAfterMs) exitTimer.start()
         refreshFavorites()
         root.previewOn = root.parseOr(backend.settings(), {}).previewPane === true
         var vm = root.parseOr(backend.settings(), {}).viewMode
@@ -1114,6 +1148,11 @@ ApplicationWindow {
                 function () {
                     if (!backend.inArchive || backend.busy) return false
                     check(backend.filter === "", "opening an archive clears the filter")
+                    check(root.parseOr(backend.recentArchives(), [])[0] === dir + "/demo.7z", "the opened archive heads File > Recent archives")
+                    backend.saveSettings(JSON.stringify({ restoreSession: true }))
+                    backend.saveSession()
+                    var ses = root.parseOr(backend.settings(), {})
+                    check(ses.session.length === 1 && ses.session[0] === dir + "/demo.7z", "session restore remembers the open tab: " + JSON.stringify(ses.session))
                     check(table.indexOfName("docs") >= 0, "archive root shows docs")
                     check(table.columns.length === 6, "archive view has 6 columns")
                     root.activate("docs")

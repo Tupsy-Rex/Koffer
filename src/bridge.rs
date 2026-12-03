@@ -211,6 +211,12 @@ pub mod qobject {
         #[qinvokable]
         fn apply_filter(self: Pin<&mut Backend>, text: &QString);
         #[qinvokable]
+        fn recent_archives(self: &Backend) -> QString;
+        #[qinvokable]
+        fn clear_recent(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn save_session(self: Pin<&mut Backend>);
+        #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
     }
 
@@ -390,6 +396,28 @@ impl State {
     }
 }
 
+/// Where a tab is, as a path `navigate` can reopen (nested archives reopen their outer archive).
+fn tab_location(fs_dir: &Path, stack: &[Level]) -> String {
+    match stack.first() {
+        Some(lv) if stack.len() == 1 && !lv.dir.is_empty() => format!("{}/{}", lv.display, lv.dir),
+        Some(lv) => lv.display.clone(),
+        None => fs_dir.to_string_lossy().to_string(),
+    }
+}
+
+/// A folder, a file, or a path inside an existing archive file (/x/a.zip/sub).
+fn location_exists(p: &str) -> bool {
+    let mut probe = PathBuf::from(p);
+    loop {
+        if probe.exists() {
+            return probe.is_dir() || probe.is_file();
+        }
+        if !probe.pop() {
+            return false;
+        }
+    }
+}
+
 fn tab_title(fs_dir: &Path, stack: &[Level]) -> String {
     match stack.last() {
         Some(lv) => {
@@ -513,7 +541,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false, "translucent": false
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false, "recentArchives": [], "restoreSession": false, "session": [], "sessionActive": 0, "translucent": false
     });
     if !v.is_object() {
         v = json!({});
@@ -1143,6 +1171,16 @@ impl qobject::Backend {
             }
         }
         if let Some((arc, display, dir, nested, select)) = out.open {
+            if !nested {
+                // File > Recent archives: newest first, at most 10
+                let st = self.as_mut().st();
+                let mut rec: Vec<Value> = st.settings["recentArchives"].as_array().cloned().unwrap_or_default();
+                rec.retain(|v| v.as_str() != Some(display.as_str()));
+                rec.insert(0, json!(display));
+                rec.truncate(10);
+                st.settings["recentArchives"] = Value::Array(rec);
+                store_settings(&st.settings);
+            }
             {
                 let st = self.as_mut().st();
                 if !nested {
@@ -1288,7 +1326,21 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 impl qobject::Backend {
     pub fn startup(mut self: Pin<&mut Self>) -> QString {
         self.as_mut().st().ensure_tab();
-        let req = STARTUP.get().cloned().unwrap_or(json!({"mode": "browse"}));
+        let mut req = STARTUP.get().cloned().unwrap_or(json!({"mode": "browse"}));
+        // test hook: quit on our own after N ms, through the normal quit path (session is saved)
+        if let Some(ms) = std::env::var("KOFFER_EXIT_AFTER_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+            req["exitAfterMs"] = json!(ms);
+        }
+        // opt-in session restore: only for a plain launch, and only locations that still exist
+        let s = &self.rust().st.settings;
+        if req["mode"] == "browse" && req["path"].is_null() && s["restoreSession"].as_bool().unwrap_or(false) {
+            let tabs: Vec<Value> = s["session"].as_array().cloned().unwrap_or_default().into_iter().filter(|p| p.as_str().map(location_exists).unwrap_or(false)).collect();
+            if !tabs.is_empty() {
+                let active = (s["sessionActive"].as_u64().unwrap_or(0) as usize).min(tabs.len() - 1);
+                req["session"] = Value::Array(tabs);
+                req["sessionActive"] = json!(active);
+            }
+        }
         // A plain launch always starts in the home folder; a path argument (archive or folder) wins.
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
         let start = match req["path"].as_str() {
@@ -2604,6 +2656,35 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    /// Recently opened archives that still exist, newest first.
+    pub fn recent_archives(&self) -> QString {
+        let list: Vec<Value> = self.rust().st.settings["recentArchives"].as_array().cloned().unwrap_or_default().into_iter().filter(|p| p.as_str().map(|s| Path::new(s).is_file()).unwrap_or(false)).collect();
+        q(Value::Array(list).to_string())
+    }
+
+    pub fn clear_recent(mut self: Pin<&mut Self>) {
+        let st = self.as_mut().st();
+        st.settings["recentArchives"] = json!([]);
+        store_settings(&st.settings);
+    }
+
+    /// Remembers every tab's location (only when "restore session" is on).
+    pub fn save_session(mut self: Pin<&mut Self>) {
+        if !self.rust().st.settings["restoreSession"].as_bool().unwrap_or(false) {
+            return;
+        }
+        let st = self.as_mut().st();
+        let list: Vec<Value> = st
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| json!(if i == st.active { tab_location(&st.fs_dir, &st.stack) } else { tab_location(&t.fs_dir, &t.stack) }))
+            .collect();
+        st.settings["session"] = Value::Array(list);
+        st.settings["sessionActive"] = json!(st.active);
+        store_settings(&st.settings);
     }
 
     /// Narrows the current list to names matching `text` ("" shows everything).

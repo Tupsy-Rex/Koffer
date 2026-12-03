@@ -28,4 +28,19 @@ if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read
 fi
 grep -q 'SELFTEST PASS' "$LOG" || { echo "self-test did not pass (exit $status)" >&2; exit 1; }
 [ "$status" -eq 0 ] || { echo "koffer exited with $status" >&2; exit 1; }
+# session restore round trip: a saved session with a folder tab and an archive tab is reopened
+# on a plain launch, and saved back unchanged when the app quits normally
+mkdir -p "$DIR/rconf/koffer"
+printf '{"restoreSession": true, "session": ["%s", "%s/demo.7z"], "sessionActive": 1}' "$DIR" "$DIR" > "$DIR/rconf/koffer/settings.json"
+QT_QPA_PLATFORM=offscreen KOFFER_EXIT_AFTER_MS=4000 XDG_CONFIG_HOME="$DIR/rconf" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
+    timeout 60 ./target/release/koffer >/dev/null 2>&1 || true
+python3 - "$DIR" <<'PY' || exit 1
+import json, sys
+d = sys.argv[1]
+s = json.load(open(f"{d}/rconf/koffer/settings.json"))
+want = [d, f"{d}/demo.7z"]
+if s.get("session") != want or s.get("sessionActive") != 1:
+    sys.exit(f"session restore round trip failed: {s.get('session')} active {s.get('sessionActive')}")
+print("session restore round trip ok")
+PY
 echo "UI self-test passed"

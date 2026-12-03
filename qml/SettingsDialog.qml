@@ -29,6 +29,7 @@ DialogWindow {
         hidden.checked = !!s.showHidden
         flat.checked = !!s.flatView
         frosted.checked = !!s.translucent
+        restore.checked = !!s.restoreSession
         tabs.currentIndex = 0
         open()
     }
@@ -60,6 +61,7 @@ DialogWindow {
         ColumnLayout {
             CheckBox { id: hidden; text: qsTr("Show &hidden files") }
             CheckBox { id: flat; text: qsTr("&Flat folders view inside archives") }
+            CheckBox { id: restore; text: qsTr("Reopen the &tabs of the last session") }
             CheckBox { id: frosted; text: qsTr("F&rosted translucent window (blurs the desktop behind it)") }
             CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
             CheckBox { id: notify; text: qsTr("Show desktop &notifications when long operations finish") }
@@ -79,7 +81,7 @@ DialogWindow {
                 dlg.backendRef.saveSettings(JSON.stringify({
                     defaultFormat: dlg.formats[fmt.currentIndex] ? dlg.formats[fmt.currentIndex].id : "7z",
                     defaultLevel: level.currentIndex, extractToSubfolder: sub.checked, openAfterExtract: openAfter.checked,
-                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked, backupArchives: backup.checked, translucent: frosted.checked
+                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked, backupArchives: backup.checked, translucent: frosted.checked, restoreSession: restore.checked
                 }))
                 dlg.accept()
             }
