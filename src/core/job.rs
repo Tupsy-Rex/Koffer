@@ -70,6 +70,7 @@ pub type OpResult<T> = Result<T, OpError>;
 type ProgressFn = Box<dyn Fn(u32, &str) + Send + Sync>;
 type PasswordFn = Box<dyn Fn(&str, bool) -> Option<String> + Send + Sync>;
 type ConflictFn = Box<dyn Fn(&Conflict) -> (Choice, Option<String>) + Send + Sync>;
+type ConfirmFn = Box<dyn Fn(&str, &[String]) -> bool + Send + Sync>;
 
 pub struct Ctx {
     pub cancel: Arc<AtomicBool>,
@@ -78,6 +79,7 @@ pub struct Ctx {
     progress_fn: ProgressFn,
     password_fn: PasswordFn,
     conflict_fn: ConflictFn,
+    confirm_fn: ConfirmFn,
     messages: Mutex<Vec<String>>,
     last: Mutex<(u32, Instant)>,
 }
@@ -91,6 +93,7 @@ impl Ctx {
             progress_fn,
             password_fn,
             conflict_fn,
+            confirm_fn: Box::new(|_, _| true),
             messages: Mutex::new(Vec::new()),
             last: Mutex::new((u32::MAX, Instant::now())),
         }
@@ -133,6 +136,16 @@ impl Ctx {
 
     pub fn ask_conflict(&self, c: &Conflict) -> (Choice, Option<String>) {
         (self.conflict_fn)(c)
+    }
+
+    /// Replaces the yes/no question used for safety warnings (default: always proceed).
+    pub fn with_confirm(mut self, f: ConfirmFn) -> Ctx {
+        self.confirm_fn = f;
+        self
+    }
+
+    pub fn confirm(&self, title: &str, lines: &[String]) -> bool {
+        (self.confirm_fn)(title, lines)
     }
 
     pub fn msg(&self, s: impl Into<String>) {

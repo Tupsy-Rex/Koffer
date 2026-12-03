@@ -223,6 +223,7 @@ fn entry_from(m: &HashMap<String, String>) -> Option<Entry> {
         attrs,
         encrypted: flag(m, "Encrypted"),
         synthetic: false,
+        unsafe_path: false,
     })
 }
 

@@ -44,7 +44,7 @@ fn roundtrip(fmt: &str, name: &str) {
     assert!(o2.index.get("sub/deeper/a.txt").is_some(), "{fmt}: prefix add");
     // relative extraction of the "sub" folder contents
     let out = d.join("out");
-    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 0, keep_broken: false };
+    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 0, keep_broken: false, safety: false };
     ops::extract(&ctx, &mut o2, &["sub/b.txt".into(), "sub/deeper".into()], "sub", &opts).unwrap();
     assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "world");
     assert_eq!(fs::read_to_string(out.join("deeper/a.txt")).unwrap(), "hello");
@@ -94,7 +94,7 @@ fn password_flow() {
     let mut o = ops::open(&ctx, &arc).unwrap();
     assert!(o.props.headers_encrypted);
     let out = d.join("pout");
-    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false };
+    let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false, safety: false };
     ops::extract(&ctx, &mut o, &[], "", &opts).unwrap();
     assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
 }
@@ -187,5 +187,40 @@ fn par2_protect_and_repair() {
     ops::repair(&ctx, &arc).unwrap();
     let mut fixed = ops::open(&ctx, &arc).unwrap();
     assert!(ops::test(&Ctx::silent(Choice::Yes), &mut fixed, &[]).unwrap(), "repaired archive tests clean");
+}
+
+#[test]
+fn safety_report_flags_dangerous_archives() {
+    use super::entry::{Entry, Index};
+    let e = |p: &str, size: u64, packed: u64, attrs: &str| Entry { path: p.into(), size, packed: Some(packed), attrs: attrs.into(), ..Default::default() };
+    // harmless
+    let ok = Index::new(vec![e("docs/a.txt", 10, 5, "-rw-r--r--")]);
+    assert_eq!(ops::safety_report(&ok, &[]), (false, vec![]));
+    // programs alone are a note, not a reason to stop
+    let prog = Index::new(vec![e("tool/run.sh", 10, 5, "-rwxr-xr-x")]);
+    let (serious, lines) = ops::safety_report(&prog, &[]);
+    assert!(!serious && lines.len() == 1 && lines[0].contains("program"));
+    // escaping paths, launchers and a bomb are serious
+    for bad in [
+        Index::new(vec![e("../../.bashrc", 10, 5, "")]),
+        Index::new(vec![e("/etc/x", 10, 5, "")]),
+        Index::new(vec![e("Invoice.pdf.desktop", 10, 5, "")]),
+        Index::new(vec![e("zeros.bin", 10 << 30, 10 << 20, "")]),
+    ] {
+        let (serious, lines) = ops::safety_report(&bad, &[]);
+        assert!(serious, "{lines:?}");
+    }
+    // with safety on, a "no" answer cancels the extraction
+    let d = fixture();
+    fs::write(d.join("src/Invoice.pdf.desktop"), "[Desktop Entry]").unwrap();
+    let arc = add(&d, "s.zip", "zip", &["Invoice.pdf.desktop"], "", "");
+    let refuse = Ctx::silent(Choice::Yes).with_confirm(Box::new(|_, _| false));
+    let mut o = ops::open(&refuse, &arc).unwrap();
+    let opts = ExtractOpts { dest: d.join("sout").to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false, safety: true };
+    assert!(matches!(ops::extract(&refuse, &mut o, &[], "", &opts), Err(super::job::OpError::Cancelled)));
+    assert!(!d.join("sout").exists(), "refusing leaves no trace, not even the destination folder");
+    let accept = Ctx::silent(Choice::Yes);
+    ops::extract(&accept, &mut o, &[], "", &opts).unwrap();
+    assert!(d.join("sout/Invoice.pdf.desktop").exists());
 }
 

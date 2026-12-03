@@ -72,6 +72,8 @@ pub mod qobject {
         fn error(self: Pin<&mut Backend>, message: QString);
         #[qsignal]
         fn preview_ready(self: Pin<&mut Backend>, info: QString);
+        #[qsignal]
+        fn confirm_needed(self: Pin<&mut Backend>, info: QString);
 
         #[qinvokable]
         fn startup(self: Pin<&mut Backend>) -> QString;
@@ -145,6 +147,8 @@ pub mod qobject {
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
         #[qinvokable]
         fn wallet_ok(self: &Backend) -> bool;
+        #[qinvokable]
+        fn answer_confirm(self: Pin<&mut Backend>, yes: bool);
         #[qinvokable]
         fn answer_conflict(self: Pin<&mut Backend>, choice: &QString, new_name: &QString);
         #[qinvokable]
@@ -249,6 +253,7 @@ pub static STARTUP: OnceLock<Value> = OnceLock::new();
 enum Answer {
     Password(Option<String>),
     Conflict(Choice, Option<String>),
+    Confirm(bool),
 }
 
 #[derive(Clone, Default)]
@@ -368,7 +373,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true
     });
     if !v.is_object() {
         v = json!({});
@@ -708,8 +713,9 @@ impl qobject::Backend {
         let (tx, rx) = channel::<Answer>();
         let rx = Arc::new(Mutex::new(rx));
         let thread = self.qt_thread();
-        let (t1, t2, t3) = (self.qt_thread(), self.qt_thread(), self.qt_thread());
+        let (t1, t2, t3, t4) = (self.qt_thread(), self.qt_thread(), self.qt_thread(), self.qt_thread());
         let rx2 = rx.clone();
+        let rx3 = rx.clone();
         let ctx = Ctx::new(
             Box::new(move |pct, file| {
                 let file = file.to_string();
@@ -744,7 +750,12 @@ impl qobject::Backend {
                     _ => (Choice::Cancel, None),
                 }
             }),
-        );
+        )
+        .with_confirm(Box::new(move |title: &str, lines: &[String]| {
+            let info = json!({"title": title, "lines": lines}).to_string();
+            let _ = t4.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().confirm_needed(q(&info)));
+            matches!(recv(&rx3), Some(Answer::Confirm(true)))
+        }));
         {
             let st = self.as_mut().st();
             st.answer_tx = Some(tx);
@@ -1275,8 +1286,11 @@ impl qobject::Backend {
     pub fn start_extract(mut self: Pin<&mut Self>, names: &QString, opts: &QString) {
         let names = names_of(names);
         let raw: Value = serde_json::from_str(&opts.to_string()).unwrap_or(json!({}));
-        let o: ExtractOpts = match serde_json::from_value(raw.clone()) {
-            Ok(o) => o,
+        let o: ExtractOpts = match serde_json::from_value::<ExtractOpts>(raw.clone()) {
+            Ok(mut o) => {
+                o.safety = self.rust().st.settings["safetyChecks"].as_bool().unwrap_or(true);
+                o
+            }
             Err(e) => {
                 self.as_mut().error(q(format!("Bad parameters: {e}")));
                 return;
@@ -1960,6 +1974,12 @@ impl qobject::Backend {
         };
         if let Some(tx) = &self.as_mut().st().answer_tx {
             let _ = tx.send(Answer::Password(pw));
+        }
+    }
+
+    pub fn answer_confirm(mut self: Pin<&mut Self>, yes: bool) {
+        if let Some(tx) = &self.as_mut().st().answer_tx {
+            let _ = tx.send(Answer::Confirm(yes));
         }
     }
 

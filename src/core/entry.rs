@@ -14,6 +14,7 @@ pub struct Entry {
     pub attrs: String,
     pub encrypted: bool,
     pub synthetic: bool, // folder implied by a file path, not stored in the archive
+    pub unsafe_path: bool, // stored path was absolute or contained ".." (extraction keeps it inside the destination)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -28,6 +29,12 @@ pub struct Props {
     pub volumes: u32,
     pub locked: bool,
     pub recovery: bool,
+}
+
+/// Absolute paths, Windows drive letters and ".." components try to escape the destination.
+pub fn is_unsafe_raw(p: &str) -> bool {
+    let s = p.replace('\\', "/");
+    s.starts_with('/') || (s.len() > 1 && s.as_bytes()[1] == b':' && s.as_bytes()[0].is_ascii_alphabetic()) || s.split('/').any(|c| c == "..")
 }
 
 pub fn normalize(p: &str) -> String {
@@ -92,6 +99,7 @@ impl Index {
     pub fn new(raw: Vec<Entry>) -> Self {
         let mut idx = Index::default();
         for mut e in raw {
+            e.unsafe_path = is_unsafe_raw(&e.path);
             e.path = normalize(&e.path);
             if e.path.is_empty() {
                 continue;

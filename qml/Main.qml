@@ -28,6 +28,11 @@ ApplicationWindow {
         onError: (message) => messages.showText("QRAR", message, root.headless)
         onPasswordNeeded: (archive, wrong) => passwordDialog.ask(archive, wrong)
         onConflict: (info) => replaceDialog.ask(JSON.parse(info))
+        onConfirmNeeded: (info) => {
+            var c = JSON.parse(info)
+            confirm.ask(c.title, c.lines.join("\n\n") + "\n\n" + qsTr("Extract anyway?"),
+                        function () { backend.answerConfirm(true) }, function () { backend.answerConfirm(false) })
+        }
         onTempModified: (info) => tempPrompt.ask(JSON.parse(info))
         onBusyChanged: {
             if (backend.busy) {
@@ -998,6 +1003,19 @@ ApplicationWindow {
                     if (!jobDone) return false
                     var d = root.parseOr(jobData, {})
                     check(jobOk && d.dest === dir, "smart extract puts a single-folder archive next to it")
+                    resetJob()
+                    backend.startExtract('["risky.zip"]', JSON.stringify({ dest: dir + "/riskyout", update: 0, overwrite: 1, paths: 0, keepBroken: false, subfolders: false }))
+                    return true
+                },
+                function () {
+                    if (!confirm.visible && !jobDone) return false
+                    check(confirm.visible && confirm.title.indexOf("risky.zip") >= 0, "safety check stops a disguised desktop launcher")
+                    confirm.close() // = No
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    check(!jobOk && jobMessage === "cancelled" && JSON.parse(backend.listDirs(dir + "/riskyout")).path !== dir + "/riskyout", "answering No cancels and writes nothing")
                     return true
                 }
             ]

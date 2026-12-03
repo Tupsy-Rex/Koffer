@@ -12,6 +12,11 @@ printf 'hello\n' > "$DIR/docs/readme.txt"
 printf 'world\n' > "$DIR/docs/sub/notes.md"
 head -c 4096 /dev/zero > "$DIR/docs/data.bin"
 (cd "$DIR" && 7z a -bso0 -bsp0 demo.7z docs)
+# an archive the safety check must stop: a desktop launcher disguised as a PDF
+mkdir -p "$DIR/riskysrc"
+printf '[Desktop Entry]\nType=Application\nExec=true\n' > "$DIR/riskysrc/Invoice.pdf.desktop"
+(cd "$DIR/riskysrc" && 7z a -bso0 -bsp0 ../risky.zip Invoice.pdf.desktop)
+rm -rf "$DIR/riskysrc"
 LOG="$DIR/log.txt"
 status=0
 QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" \

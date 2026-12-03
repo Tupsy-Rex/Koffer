@@ -274,6 +274,9 @@ pub struct ExtractOpts {
     pub paths: u8, // 0 relative to current folder, 1 full paths, 2 no paths
     #[serde(default, rename = "keepBroken")]
     pub keep_broken: bool,
+    /// Ask before extracting archives that look dangerous (see `safety_report`).
+    #[serde(default)]
+    pub safety: bool,
 }
 
 #[derive(Default)]
@@ -400,6 +403,13 @@ fn merge_dir(ctx: &Ctx, src: &Path, dst: &Path, o: &ExtractOpts, st: &mut MergeS
 /// update/overwrite/path rules. `base` is the archive folder the selection was made in.
 pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &ExtractOpts) -> OpResult<()> {
     let dest = PathBuf::from(&o.dest);
+    // ask first, so answering "no" leaves no trace (not even an empty destination folder)
+    if o.safety {
+        let (serious, lines) = safety_report(&arc.index, sel);
+        if serious && !ctx.confirm(&format!("{} may be unsafe to extract", arc.name()), &lines) {
+            return Err(OpError::Cancelled);
+        }
+    }
     std::fs::create_dir_all(&dest).map_err(|e| OpError::Failed(format!("Cannot create {}: {e}", dest.display())))?;
     let needed: u64 = arc.index.under(sel).filter(|e| !e.is_dir).map(|e| e.size).sum();
     util::check_space(needed, &dest).map_err(OpError::Failed)?;
@@ -434,6 +444,61 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
         (Err(e), Ok(())) => Err(e),
         (Ok(_), Ok(())) => Ok(()),
     }
+}
+
+const PROGRAM_EXTS: &[&str] = &[
+    ".sh", ".bash", ".run", ".appimage", ".bin", ".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".jar", ".py", ".pl",
+];
+
+/// Looks for signs of a dangerous archive among the entries that would be extracted.
+/// Returns (serious, lines): serious problems should be confirmed by the user; the other lines
+/// are notes shown alongside them.
+pub fn safety_report(index: &Index, sel: &[String]) -> (bool, Vec<String>) {
+    let files: Vec<&super::entry::Entry> = index.under(sel).filter(|e| !e.is_dir).collect();
+    let mut serious = false;
+    let mut lines = Vec::new();
+    let total: u64 = files.iter().map(|e| e.size).sum();
+    let packed: u64 = files.iter().filter_map(|e| e.packed).sum();
+    if total > 1 << 30 && packed > 0 && total / packed.max(1) >= 100 {
+        serious = true;
+        lines.push(format!(
+            "Unpacks to {} from only {} (ratio {}:1). This may be a decompression bomb that fills your disk.",
+            util::human(total),
+            util::human(packed),
+            total / packed.max(1)
+        ));
+    }
+    let escaping: Vec<&str> = index.under(sel).filter(|e| e.unsafe_path).map(|e| e.path.as_str()).collect();
+    if !escaping.is_empty() {
+        serious = true;
+        lines.push(format!(
+            "{} entries have absolute paths or \"..\" that try to leave the destination folder (e.g. {}). They will be kept inside it.",
+            escaping.len(),
+            escaping[0]
+        ));
+    }
+    let launchers: Vec<&str> = files.iter().filter(|e| e.path.to_lowercase().ends_with(".desktop")).map(|e| e.path.as_str()).collect();
+    if !launchers.is_empty() {
+        serious = true;
+        lines.push(format!(
+            "Contains {} desktop launcher file(s) (e.g. {}). A launcher can look like a document but run a command when opened.",
+            launchers.len(),
+            launchers[0]
+        ));
+    }
+    let is_exec = |e: &&super::entry::Entry| {
+        let lower = e.path.to_lowercase();
+        PROGRAM_EXTS.iter().any(|x| lower.ends_with(x)) || e.attrs.split_whitespace().any(|t| t.len() == 10 && t.starts_with('-') && t.as_bytes()[3] == b'x')
+    };
+    let programs: Vec<&str> = files.iter().copied().filter(|e| is_exec(e)).map(|e| e.path.as_str()).collect();
+    if !programs.is_empty() {
+        lines.push(format!("Contains {} program(s) or script(s) (e.g. {}). Only run them if you trust the source.", programs.len(), programs[0]));
+    }
+    let links = files.iter().filter(|e| e.attrs.split_whitespace().any(|t| t.len() == 10 && t.starts_with('l'))).count();
+    if links > 0 {
+        lines.push(format!("Contains {links} symbolic link(s)."));
+    }
+    (serious, lines)
 }
 
 /// Smart "Extract Here": a single top-level item lands right next to the archive; several items

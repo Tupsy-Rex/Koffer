@@ -115,6 +115,7 @@ pub fn list(path: &Path) -> OpResult<Vec<Entry>> {
             attrs: mode_string(h.mode().unwrap_or(0o644), kind),
             encrypted: false,
             synthetic: false,
+            unsafe_path: false,
         });
     }
     Ok(out)
