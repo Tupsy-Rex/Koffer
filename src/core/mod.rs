@@ -11,4 +11,6 @@ pub mod util;
 pub mod zipfmt;
 
 #[cfg(test)]
+mod fuzz;
+#[cfg(test)]
 mod tests;

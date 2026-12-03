@@ -323,6 +323,16 @@ pub fn list(ctx: &Ctx, exe: &Path, archive: &Path, pw: Option<&str>) -> OpResult
 }
 
 #[cfg(test)]
+pub fn parse_progress_for_fuzz(s: &str) -> Option<(u32, String)> {
+    parse_progress(s)
+}
+
+#[cfg(test)]
+pub fn unwrap_comment_for_fuzz(s: &str) -> String {
+    unwrap_comment(s)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

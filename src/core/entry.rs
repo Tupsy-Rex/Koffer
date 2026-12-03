@@ -37,27 +37,11 @@ pub fn is_unsafe_raw(p: &str) -> bool {
     s.starts_with('/') || (s.len() > 1 && s.as_bytes()[1] == b':' && s.as_bytes()[0].is_ascii_alphabetic()) || s.split('/').any(|c| c == "..")
 }
 
+/// Canonical archive path: "/"-separated, no empty or "." components, no leading/trailing "/".
+/// ".." components are kept (and flagged by `is_unsafe_raw`) so they are never silently hidden.
+/// Idempotent: normalize(normalize(p)) == normalize(p) (checked by the fuzz tests).
 pub fn normalize(p: &str) -> String {
-    let mut s = p.replace('\\', "/");
-    while let Some(r) = s.strip_prefix("./") {
-        s = r.to_string();
-    }
-    let s = s.trim_matches('/');
-    // collapse duplicate slashes
-    let mut out = String::with_capacity(s.len());
-    let mut prev = false;
-    for c in s.chars() {
-        if c == '/' {
-            if !prev {
-                out.push(c);
-            }
-            prev = true;
-        } else {
-            out.push(c);
-            prev = false;
-        }
-    }
-    out
+    p.split(['/', '\\']).filter(|c| !c.is_empty() && *c != ".").collect::<Vec<_>>().join("/")
 }
 
 pub fn parent(p: &str) -> &str {

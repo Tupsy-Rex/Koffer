@@ -58,5 +58,13 @@ QRAR picks the translation for the system locale at startup. Messages produced b
 cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
 ./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
 ./scripts/bench.sh --check    # 200,000-entry archives: times CLI and UI, fails above scripts/bench-limits.txt
+QRAR_FUZZ_ITERS=20000 cargo test --release fuzz   # longer mutation-fuzzing run (CI uses 300)
+```
+
+The fuzz tests (`src/core/fuzz.rs`) corrupt real archives and tool output and check that no parser
+panics, that extracting a corrupted archive never writes outside the destination, and that path
+normalization stays stable. They run on stable Rust; they are not coverage-guided like `cargo fuzz`.
+
+```sh
 ```
 
