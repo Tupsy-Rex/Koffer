@@ -3,6 +3,7 @@ pub mod compare;
 pub mod hashing;
 pub mod job;
 pub mod ops;
+pub mod search;
 pub mod sevenzip;
 pub mod tarfmt;
 pub mod util;

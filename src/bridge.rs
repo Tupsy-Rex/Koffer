@@ -231,6 +231,7 @@ pub mod qobject {
 use crate::core::entry::{self, Index};
 use crate::core::compare::{self, Side};
 use crate::core::hashing;
+use crate::core::search;
 use crate::core::job::{Choice, Conflict, Ctx, OpError};
 use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
 use crate::core::util;
@@ -1635,17 +1636,37 @@ impl qobject::Backend {
         let match_case = p["matchCase"].as_bool().unwrap_or(false);
         let recurse = p["subfolders"].as_bool().unwrap_or(true);
         let in_archives = p["inArchives"].as_bool().unwrap_or(false);
+        let matcher = match search::Matcher::new(&text, p["regex"].as_bool().unwrap_or(false), match_case) {
+            Ok(m) => m,
+            Err(e) => {
+                self.as_mut().error(q(e));
+                self.as_mut().job_finished(q("find"), false, q("cancelled"), q("[]"));
+                return;
+            }
+        };
+        let arc_hit = |display: &str, archive: &str, h: &str| json!({"name": entry::base(h), "location": format!("{display}/{}", entry::parent(h)).trim_end_matches('/'), "archive": archive, "inner": h});
         if let Some(lv) = self.top() {
+            let display = lv.display.clone();
             let hits = ops::find_in_index(&lv.arc.index, &lv.dir, &masks, recurse);
-            let res: Vec<Value> = hits.iter().map(|h| json!({"name": entry::base(h), "location": format!("{}/{}", lv.display, entry::parent(h)).trim_end_matches('/'), "archive": lv.display, "inner": h})).collect();
-            self.as_mut().job_finished(q("find"), true, QString::default(), q(Value::Array(res).to_string()));
+            if !matcher.is_active() {
+                let res: Vec<Value> = hits.iter().map(|h| arc_hit(&display, &display, h)).collect();
+                self.as_mut().job_finished(q("find"), true, QString::default(), q(Value::Array(res).to_string()));
+                return;
+            }
+            let mut arc = lv.arc.clone();
+            self.spawn_job("find", "Find files".into(), format!("Searching inside {}", arc.name()), move |ctx| {
+                let files: Vec<String> = hits.into_iter().filter(|h| !arc.index.is_dir(h)).collect();
+                match search::grep_archive(ctx, &mut arc, &files, &matcher) {
+                    Ok(found) => Outcome { ok: true, data: Value::Array(found.iter().map(|h| arc_hit(&display, &display, h)).collect()).to_string(), password: arc.password, ..Default::default() },
+                    Err(e) => fail(e),
+                }
+            });
             return;
         }
         let root = self.rust().st.fs_dir.clone();
         let hidden = *self.show_hidden();
         self.spawn_job("find", "Find files".into(), format!("Searching in {}", root.display()), move |ctx| {
             let mut res = Vec::new();
-            let needle = if match_case { text.clone().into_bytes() } else { text.to_lowercase().into_bytes() };
             let mut stack = vec![root.clone()];
             while let Some(dir) = stack.pop() {
                 if ctx.checkpoint().is_err() || res.len() >= 5000 {
@@ -1664,36 +1685,33 @@ impl qobject::Backend {
                         if recurse {
                             stack.push(path.clone());
                         }
-                        if text.is_empty() && util::any_wildcard(&masks, &name) {
+                        if !matcher.is_active() && util::any_wildcard(&masks, &name) {
                             res.push(json!({"name": name, "location": dir.to_string_lossy(), "path": path.to_string_lossy()}));
                         }
                         continue;
                     }
                     if in_archives && util::looks_like_archive(&name) {
-                        let silent = Ctx::silent(Choice::No);
-                        if let Ok(a) = ops::open(&silent, &path) {
-                            for h in ops::find_in_index(&a.index, "", &masks, true) {
-                                res.push(json!({"name": entry::base(&h), "location": format!("{}/{}", path.display(), entry::parent(&h)).trim_end_matches('/'), "archive": path.to_string_lossy(), "inner": h}));
-                            }
+                        // open silently (encrypted-header archives are skipped), search with the job's ctx
+                        if let Ok(mut a) = ops::open(&Ctx::silent(Choice::No), &path) {
+                            let names = ops::find_in_index(&a.index, "", &masks, true);
+                            let ap = path.to_string_lossy().to_string();
+                            let hits = if matcher.is_active() {
+                                let files: Vec<String> = names.into_iter().filter(|h| !a.index.is_dir(h)).collect();
+                                search::grep_archive(ctx, &mut a, &files, &matcher).unwrap_or_default()
+                            } else {
+                                names
+                            };
+                            res.extend(hits.iter().map(|h| arc_hit(&ap, &ap, h)));
                         }
                     }
-                    if !util::any_wildcard(&masks, &name) {
+                    if !util::any_wildcard(&masks, &name) || (matcher.is_active() && !search::grep_file(&path, &matcher)) {
                         continue;
-                    }
-                    if !text.is_empty() {
-                        if md.len() > 256 * 1024 * 1024 {
-                            continue;
-                        }
-                        let Ok(mut data) = std::fs::read(&path) else { continue };
-                        if !match_case {
-                            data.make_ascii_lowercase();
-                        }
-                        if !data.windows(needle.len().max(1)).any(|w| w == needle.as_slice()) {
-                            continue;
-                        }
                     }
                     res.push(json!({"name": name, "location": dir.to_string_lossy(), "path": path.to_string_lossy()}));
                 }
+            }
+            if ctx.cancelled() {
+                return fail(OpError::Cancelled);
             }
             Outcome { ok: true, data: Value::Array(res).to_string(), ..Default::default() }
         });

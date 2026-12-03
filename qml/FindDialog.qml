@@ -34,7 +34,7 @@ Window {
         results = []
         searching = true
         status.text = "Searching..."
-        backendRef.startFind(JSON.stringify({ mask: mask.editText || "*", text: text.text, matchCase: matchCase.checked, subfolders: subfolders.checked, inArchives: inArchives.checked }))
+        backendRef.startFind(JSON.stringify({ mask: mask.editText || "*", text: text.text, matchCase: matchCase.checked, regex: regex.checked, subfolders: subfolders.checked, inArchives: inArchives.checked }))
     }
 
     Shortcut { sequences: [StandardKey.Cancel]; enabled: win.active; onActivated: win.close() }
@@ -55,6 +55,7 @@ Window {
         }
         RowLayout {
             CheckBox { id: matchCase; text: qsTr("&Match case") }
+            CheckBox { id: regex; text: qsTr("Regular e&xpression") }
             CheckBox { id: subfolders; text: qsTr("Find in sub&folders"); checked: true }
             CheckBox { id: inArchives; text: qsTr("Find in &archives"); enabled: !win.backendRef.inArchive }
         }

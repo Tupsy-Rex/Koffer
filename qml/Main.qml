@@ -884,6 +884,14 @@ ApplicationWindow {
                     if (root.previewInfo.name !== "readme.txt" || root.previewInfo.kind === "info" && !root.previewInfo.note) return false
                     check(root.previewInfo.kind === "text" && root.previewInfo.text === "hello\n", "preview pane shows the text of a file inside the archive")
                     root.previewOn = false
+                    resetJob()
+                    backend.startFind(JSON.stringify({ mask: "*", text: "HELLO", subfolders: true }))
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    var r = findDialog.results
+                    check(jobOk && r.length === 1 && r[0].inner === "docs/readme.txt", "text search inside the open archive finds readme.txt (case-insensitive)")
                     return true
                 },
                 function () {
@@ -979,6 +987,16 @@ ApplicationWindow {
                 function () {
                     if (!jobDone || backend.busy) return false
                     check(jobOk && has(names(), "demo.zip") && has(names(), "demo.7z"), "converted demo.7z to demo.zip and kept the original: " + jobMessage)
+                    resetJob()
+                    backend.startFind(JSON.stringify({ mask: "*.md", text: "^wor", regex: true, subfolders: true, inArchives: true }))
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    var r = findDialog.results
+                    var inArc = r.filter(function (x) { return x.archive === dir + "/demo.7z" && x.inner === "docs/sub/notes.md" })
+                    var onDisk = r.filter(function (x) { return x.path === dir + "/docs/sub/notes.md" })
+                    check(jobOk && inArc.length === 1 && onDisk.length === 1, "regex search finds notes.md on disk and inside demo.7z (" + r.length + " results)")
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true
