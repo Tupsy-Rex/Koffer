@@ -1,8 +1,14 @@
 #!/bin/sh
-# Builds Koffer and installs it for the current user (no root needed).
+# Installs Koffer for the current user (no root needed). From the source tree it builds first;
+# from an unpacked release tarball it installs the prebuilt ./koffer.
 set -e
 cd "$(dirname "$0")"
-cargo build --release
+if [ -f Cargo.toml ]; then
+    cargo build --release
+    KOFFER_BIN=target/release/koffer
+else
+    KOFFER_BIN=./koffer
+fi
 # QRAR is now called Koffer: remove the old install so there are not two apps
 DATA_OLD="${XDG_DATA_HOME:-$HOME/.local/share}"
 rm -f "${XDG_BIN_HOME:-$HOME/.local/bin}/qrar" "$DATA_OLD/applications/org.qrar.QRAR.desktop" \
@@ -11,7 +17,7 @@ rm -f "${XDG_BIN_HOME:-$HOME/.local/bin}/qrar" "$DATA_OLD/applications/org.qrar.
 rm -rf "$DATA_OLD/qrar/translations"
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-install -Dm755 target/release/koffer "$BIN/koffer"
+install -Dm755 "$KOFFER_BIN" "$BIN/koffer"
 install -Dm644 packaging/org.koffer.Koffer.desktop "$DATA/applications/org.koffer.Koffer.desktop"
 install -Dm644 packaging/icons/org.koffer.Koffer.svg "$DATA/icons/hicolor/scalable/apps/org.koffer.Koffer.svg"
 install -Dm644 packaging/org.koffer.Koffer.metainfo.xml "$DATA/metainfo/org.koffer.Koffer.metainfo.xml"

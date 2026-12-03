@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to Koffer. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - unreleased
+
+First release. Koffer (formerly QRAR) is a toolbar-driven archive manager for KDE Plasma,
+written in Rust with Qt Quick.
+
+### Browse and manage
+- Folders and archives in one file list with Details, List and Icons views, tabs, a quick
+  filter, preview pane, flat view, favorites, recent archives and optional session restore.
+- 7z, ZIP, TAR (gz, bz2, xz, zst) and everything 7-Zip can read, including RAR; RAR creation
+  with the separate `rar` tool. Built-in ZIP reader; multithreaded tar.zst and tar.xz.
+- Add dialog with formats, methods, dictionary, volumes, passwords, update modes, exclude
+  masks, archive time options and compression profiles. Self-extracting `.sh` archives.
+- Extract dialog with update and overwrite modes, "Confirm file replace", Smart Extract Here,
+  free-space check and safety checks against decompression bombs, path escapes and disguised
+  launchers.
+- Inside archives: view, edit and update files, delete, rename, comments (ZIP, RAR), test
+  selected files, volume sets, and one-step undo (Ctrl+Z).
+
+### Tools
+- Find with text and regular-expression search inside archives, checksums (CRC32, SHA-256,
+  BLAKE3) with manifests, compare, convert, PAR2 recovery files, join volumes, benchmark.
+- Background job queue with a Jobs window; light jobs run alongside long ones.
+
+### Desktop integration
+- Plasma system-tray progress, notifications, KWallet passwords, optional frosted window,
+  Dolphin service menus, app icon, built-in user guide (F1), translations scaffolding.
+- Scriptable command line (`koffer a/x/l/t/d`) with shell completions for bash, zsh and fish.
+
+### Quality
+- Unit, fuzz and UI self-tests, a 200,000-entry benchmark and a job log, all run in CI.

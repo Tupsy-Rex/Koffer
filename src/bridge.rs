@@ -221,6 +221,8 @@ pub mod qobject {
         #[qinvokable]
         fn user_guide(self: &Backend) -> QString;
         #[qinvokable]
+        fn version(self: &Backend) -> QString;
+        #[qinvokable]
         fn start_undo(self: Pin<&mut Backend>);
         #[qinvokable]
         fn send_notification(self: &Backend, summary: &QString, body: &QString, icon: &QString, path: &QString) -> bool;
@@ -2662,6 +2664,10 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn version(&self) -> QString {
+        q(env!("CARGO_PKG_VERSION"))
     }
 
     /// The user guide (Markdown), built into the binary.

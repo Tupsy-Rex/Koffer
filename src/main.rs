@@ -45,6 +45,10 @@ fn main() {
     if let Some(first) = args.first() {
         let files: Vec<String> = args.iter().skip(1).map(|a| absolute(a)).collect();
         match first.as_str() {
+            "-V" | "--version" => {
+                println!("koffer {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "-h" | "--help" => {
                 print!("{HELP}{}", cli::HELP);
                 return;

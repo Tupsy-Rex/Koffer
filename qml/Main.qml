@@ -443,7 +443,7 @@ ApplicationWindow {
             MenuItem { text: qsTr("&User guide") + "\tF1"; icon.name: "help-contents"; onTriggered: guideWindow.open() }
             MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "koffer.log" }) }
             MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
-            MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText("About Koffer", "Koffer 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+            MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText(qsTr("About Koffer"), "Koffer " + backend.version() + "\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
         }
     }
 
