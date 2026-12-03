@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
-import org.qrar.app
+import org.koffer.app
 
 ApplicationWindow {
     id: root
@@ -19,7 +19,7 @@ ApplicationWindow {
     minimumWidth: 560
     minimumHeight: 360
     title: backend.title
-    objectName: "qrarMain"
+    objectName: "kofferMain"
     // Frosted mode: the window paints a see-through tint and KWin blurs what is behind it.
     color: backend.translucent ? Qt.rgba(sys.window.r, sys.window.g, sys.window.b, 0.6) : sys.window
     // the blur request needs a real (shown) window, so repeat it once the window is visible
@@ -30,7 +30,7 @@ ApplicationWindow {
     Backend {
         id: backend
         onSelectNames: (names) => table.focusNames(JSON.parse(names))
-        onError: (message) => messages.showText("QRAR", message, root.headless)
+        onError: (message) => messages.showText("Koffer", message, root.headless)
         onPasswordNeeded: (archive, wrong) => passwordDialog.ask(archive, wrong)
         onConflict: (info) => replaceDialog.ask(JSON.parse(info))
         onConfirmNeeded: (info) => {
@@ -71,7 +71,7 @@ ApplicationWindow {
             return
         }
         if (names.length === 0) {
-            messages.showText("QRAR", "Select the files and folders you want to add to an archive.", false)
+            messages.showText("Koffer", "Select the files and folders you want to add to an archive.", false)
             return
         }
         addDialog.openWith(parseOr(backend.addDefaults(JSON.stringify(names), "[]"), {}))
@@ -85,7 +85,7 @@ ApplicationWindow {
         var names = table.targetNames(), archives = []
         for (var i = 0; i < names.length; i++) if (backend.isArchiveName(names[i])) archives.push(names[i])
         if (archives.length === 0) {
-            messages.showText("QRAR", qsTr("Select one or more archives to extract."), false)
+            messages.showText("Koffer", qsTr("Select one or more archives to extract."), false)
             return null
         }
         return archives
@@ -152,7 +152,7 @@ ApplicationWindow {
     function refreshFavorites() { root.favorites = parseOr(backend.settings(), {}).favorites || [] }
 
     property double jobStart: 0
-    // Desktop notification for jobs that took a while, or finished while QRAR was not in front.
+    // Desktop notification for jobs that took a while, or finished while Koffer was not in front.
     function maybeNotify(kind, ok, message, data) {
         if (message === "cancelled") return
         if (Date.now() - root.jobStart < 5000 && root.active && !root.headless) return
@@ -282,8 +282,8 @@ ApplicationWindow {
         icon.name: "document-edit"
         shortcut: "Alt+M"
         onTriggered: {
-            if (!backend.inArchive) messages.showText("QRAR", qsTr("Open a ZIP or RAR archive first."), false)
-            else if (!backend.commentSupported()) messages.showText("QRAR", qsTr("This archive format cannot store a comment. ZIP and RAR archives can (RAR needs the 'rar' tool)."), false)
+            if (!backend.inArchive) messages.showText("Koffer", qsTr("Open a ZIP or RAR archive first."), false)
+            else if (!backend.commentSupported()) messages.showText("Koffer", qsTr("This archive format cannot store a comment. ZIP and RAR archives can (RAR needs the 'rar' tool)."), false)
             else commentDialog.edit(backend.comment)
         }
     }
@@ -417,9 +417,9 @@ ApplicationWindow {
         }
         Menu {
             title: qsTr("&Help")
-            MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "qrar.log" }) }
+            MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "koffer.log" }) }
             MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
-            MenuItem { text: qsTr("&About QRAR"); icon.name: "help-about"; onTriggered: messages.showText("About QRAR", "QRAR 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+            MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText("About Koffer", "Koffer 0.1\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
         }
     }
 
@@ -828,7 +828,7 @@ ApplicationWindow {
     DialogWindow {
         id: confirm
         transientParent: root.ownerWindow
-        title: qsTr("QRAR")
+        title: qsTr("Koffer")
         width: 420
         property var onYes: null
         property var onNo: null
@@ -944,7 +944,7 @@ ApplicationWindow {
         table.forceActiveFocus()
     }
 
-    // ---------- benchmark (qrar --bench DIR, run offscreen by scripts/bench.sh) ----------
+    // ---------- benchmark (koffer --bench DIR, run offscreen by scripts/bench.sh) ----------
 
     Item {
         id: bench
@@ -995,7 +995,7 @@ ApplicationWindow {
         }
     }
 
-    // ---------- self-test (qrar --selftest DIR, run offscreen by `cargo test`) ----------
+    // ---------- self-test (koffer --selftest DIR, run offscreen by `cargo test`) ----------
 
     Item {
         id: selftest

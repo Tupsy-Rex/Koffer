@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>org.qrar.QRAR</id>
+  <id>org.koffer.Koffer</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>QRAR</name>
+  <name>Koffer</name>
   <summary>Create, browse and extract archives</summary>
-  <developer id="org.qrar">
-    <name>QRAR contributors</name>
+  <developer id="org.koffer">
+    <name>Koffer contributors</name>
   </developer>
   <description>
     <p>
-      QRAR is a toolbar-driven archive manager for KDE Plasma. It browses folders and archives in
+      Koffer is a toolbar-driven archive manager for KDE Plasma. It browses folders and archives in
       one file list and puts the common jobs on big toolbar buttons: Add, Extract To, Test, View,
       Delete, Find, Wizard, Info and Repair.
     </p>
@@ -24,7 +24,7 @@
       <li>Self-extracting .sh archives and a scriptable command line</li>
     </ul>
   </description>
-  <launchable type="desktop-id">org.qrar.QRAR.desktop</launchable>
+  <launchable type="desktop-id">org.koffer.Koffer.desktop</launchable>
   <categories>
     <category>Utility</category>
     <category>Archiving</category>
@@ -38,7 +38,7 @@
     <keyword>compress</keyword>
   </keywords>
   <provides>
-    <binary>qrar</binary>
+    <binary>koffer</binary>
   </provides>
   <supports>
     <control>pointing</control>

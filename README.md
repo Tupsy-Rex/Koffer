@@ -1,4 +1,4 @@
-# QRAR
+# Koffer
 
 A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayland), written in Rust with [cxx-qt](https://github.com/KDAB/cxx-qt). The workflow follows the classic Windows archiver layout: a file-manager view, big toolbar commands, and the familiar dialogs.
 
@@ -42,15 +42,15 @@ Alt+A add · Alt+E extract · Alt+W extract without confirmation · Alt+T test �
 
 ## Translating
 
-UI strings in `qml/` are wrapped in `qsTr()`. `i18n/qrar.ts` is the template. To add a language, for example German:
+UI strings in `qml/` are wrapped in `qsTr()`. `i18n/koffer.ts` is the template. To add a language, for example German:
 
 ```sh
-/usr/lib/qt6/bin/lupdate qml -ts i18n/qrar_de.ts   # create or update
-/usr/lib/qt6/bin/linguist i18n/qrar_de.ts          # translate
+/usr/lib/qt6/bin/lupdate qml -ts i18n/koffer_de.ts   # create or update
+/usr/lib/qt6/bin/linguist i18n/koffer_de.ts          # translate
 ./install.sh                                       # compiles and installs the .qm
 ```
 
-QRAR picks the translation for the system locale at startup. Messages produced by the Rust core (status bar totals, error texts) are not translatable yet.
+Koffer picks the translation for the system locale at startup. Messages produced by the Rust core (status bar totals, error texts) are not translatable yet.
 
 ## Development
 
@@ -58,7 +58,7 @@ QRAR picks the translation for the system locale at startup. Messages produced b
 cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
 ./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
 ./scripts/bench.sh --check    # 200,000-entry archives: times CLI and UI, fails above scripts/bench-limits.txt
-QRAR_FUZZ_ITERS=20000 cargo test --release fuzz   # longer mutation-fuzzing run (CI uses 300)
+KOFFER_FUZZ_ITERS=20000 cargo test --release fuzz   # longer mutation-fuzzing run (CI uses 300)
 ```
 
 The fuzz tests (`src/core/fuzz.rs`) corrupt real archives and tool output and check that no parser

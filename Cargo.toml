@@ -1,5 +1,5 @@
 [package]
-name = "qrar"
+name = "koffer"
 version = "0.1.0"
 edition = "2021"
 description = "Toolbar-driven archive manager for KDE Plasma (Qt Quick, Wayland), written in Rust"

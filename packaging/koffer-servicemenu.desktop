@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;inode/directory;
+Actions=add;addTo7z;addToZip;
+X-KDE-Submenu=Koffer
+X-KDE-Priority=TopLevel
+
+[Desktop Action add]
+Name=Add to archive...
+Icon=archive-insert
+Exec=koffer --add %F
+
+[Desktop Action addTo7z]
+Name=Add to .7z archive
+Icon=archive-insert
+Exec=sh -c 'f="$1"; d=$(dirname "$f"); n=$(basename "$f"); n="${n%.*}"; [ $# -gt 1 ] && n=$(basename "$d"); exec koffer --add-to "$d/$n.7z" "$@"' koffer %F
+
+[Desktop Action addToZip]
+Name=Add to .zip archive
+Icon=archive-insert
+Exec=sh -c 'f="$1"; d=$(dirname "$f"); n=$(basename "$f"); n="${n%.*}"; [ $# -gt 1 ] && n=$(basename "$d"); exec koffer --add-to "$d/$n.zip" "$@"' koffer %F

@@ -373,7 +373,7 @@ pub fn write(ctx: &Ctx, spec: &WriteSpec) -> OpResult<()> {
     // 4. write the new archive next to the old one
     let dir = spec.archive.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{}.qrar-{}.tmp", util::file_name_of(&spec.archive), std::process::id()));
+    let tmp = dir.join(format!(".{}.koffer-{}.tmp", util::file_name_of(&spec.archive), std::process::id()));
     util::register_temp(&tmp);
     let result = (|| -> OpResult<()> {
         let mut b = tar::Builder::new(Enc::new(File::create(&tmp)?, spec.comp, spec.level)?);

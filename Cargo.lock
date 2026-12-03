@@ -600,6 +600,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "koffer"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "bzip2 0.5.2",
+ "chrono",
+ "crc32fast",
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "flate2",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "xz2",
+ "zip",
+ "zstd 0.13.6",
+]
+
+[[package]]
 name = "libbz2-rs-sys"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -720,30 +744,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "qrar"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "bzip2 0.5.2",
- "chrono",
- "crc32fast",
- "cxx",
- "cxx-qt",
- "cxx-qt-build",
- "cxx-qt-lib",
- "flate2",
- "libc",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "xz2",
- "zip",
- "zstd 0.13.6",
 ]
 
 [[package]]

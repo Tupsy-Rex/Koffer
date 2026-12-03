@@ -18,7 +18,7 @@ pub mod qobject {
 
     unsafe extern "C++" {
         include!("host.h");
-        fn qrar_run(headless: bool) -> i32;
+        fn koffer_run(headless: bool) -> i32;
         fn mime_info(file_name: &str, is_dir: bool) -> String;
         fn move_to_trash(path: &str) -> bool;
         fn set_clipboard(text: &str, as_urls: bool);
@@ -467,7 +467,7 @@ impl Default for BackendRust {
         let translucent = settings["translucent"].as_bool().unwrap_or(false);
         BackendRust {
             location: QString::default(),
-            title: q("QRAR"),
+            title: q("Koffer"),
             in_archive: false,
             writable: false,
             count: 0,
@@ -498,7 +498,7 @@ fn settings_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    base.join("qrar").join("settings.json")
+    base.join("koffer").join("settings.json")
 }
 
 fn load_settings() -> Value {
@@ -574,10 +574,10 @@ fn file_url(p: &Path) -> String {
     s
 }
 
-/// QRAR_TRACE=1 prints timing of expensive steps to stderr.
+/// KOFFER_TRACE=1 prints timing of expensive steps to stderr.
 fn trace_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("QRAR_TRACE").is_some())
+    *ON.get_or_init(|| std::env::var_os("KOFFER_TRACE").is_some())
 }
 static MIME_NANOS: AtomicU64 = AtomicU64::new(0);
 
@@ -736,7 +736,7 @@ impl qobject::Backend {
                 });
             }
             location = if lv.dir.is_empty() { lv.display.clone() } else { format!("{}/{}", lv.display, lv.dir) };
-            title = format!("{} - QRAR", lv.arc.name());
+            title = format!("{} - Koffer", lv.arc.name());
             total = {
                 let t = summary("Total", nd, nf, nb);
                 let parts = ops::volume_set(&lv.arc.path).len();
@@ -787,7 +787,7 @@ impl qobject::Backend {
             }
             location = dir.to_string_lossy().to_string();
             let dname = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
-            title = format!("{dname} - QRAR");
+            title = format!("{dname} - Koffer");
             total = summary("Total", nd, nf, nb);
             comment = String::new();
             writable = false;
@@ -2192,7 +2192,7 @@ impl qobject::Backend {
         });
     }
 
-    /// True when the open archive is a real file whose format can store a comment QRAR can write.
+    /// True when the open archive is a real file whose format can store a comment Koffer can write.
     pub fn comment_supported(&self) -> bool {
         self.top().map(|lv| !lv.arc.path.starts_with(util::temp_root()) && ops::comment_supported(&lv.arc.path)).unwrap_or(false)
     }

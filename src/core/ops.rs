@@ -428,7 +428,7 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
     let needed: u64 = arc.index.under(sel).filter(|e| !e.is_dir).map(|e| e.size).sum();
     util::check_space(needed, &dest).map_err(OpError::Failed)?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let staging = dest.join(format!(".qrar-extract-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let staging = dest.join(format!(".koffer-extract-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     util::register_temp(&staging);
     let raw = extract_raw(ctx, arc, sel, &staging);
     let result = (|| -> OpResult<()> {
@@ -867,7 +867,7 @@ pub fn convert(ctx: &Ctx, src: &Path, spec: &ConvertSpec) -> OpResult<PathBuf> {
 
 /// Shell header of a self-extracting archive. Everything after the marker line is a tar.gz.
 const SFX_HEADER: &str = r#"#!/bin/sh
-# Self-extracting archive created by QRAR.
+# Self-extracting archive created by Koffer.
 # Usage: sh NAME.sh [destination folder]
 # Without a destination, files go to a folder named after this file, next to it.
 set -e
@@ -875,11 +875,11 @@ me="$0"
 name=$(basename "$me" .sh)
 dest="${1:-$(dirname "$me")/$name}"
 mkdir -p "$dest"
-skip=$(awk '/^__QRAR_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$me")
+skip=$(awk '/^__KOFFER_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$me")
 tail -n +"$skip" "$me" | tar -xzf - -C "$dest"
 echo "Extracted to $dest"
 exit 0
-__QRAR_PAYLOAD_BELOW__
+__KOFFER_PAYLOAD_BELOW__
 "#;
 
 /// Builds `archive` as a POSIX shell script followed by a tar.gz payload, and makes it executable.
@@ -909,7 +909,7 @@ fn write_sfx(ctx: &Ctx, archive: &Path, base: &Path, items: &[String], prefix: &
     Ok(())
 }
 
-/// Which archives can carry a comment QRAR is able to write.
+/// Which archives can carry a comment Koffer is able to write.
 pub fn comment_supported(path: &Path) -> bool {
     match format_id_for(path) {
         Some("zip") => !is_multivolume_name(path),
@@ -1036,7 +1036,7 @@ pub fn join_volumes(ctx: &Ctx, path: &Path) -> OpResult<PathBuf> {
     let first = util::file_name_of(&parts[0]);
     match volume_parts_of(&first) {
         Some((_, _, _, suffix)) if suffix.is_empty() && parts.len() > 1 => {}
-        Some(_) if parts.len() > 1 => return Err(OpError::Failed("RAR volumes cannot be joined into one file, but QRAR opens and extracts them directly.".into())),
+        Some(_) if parts.len() > 1 => return Err(OpError::Failed("RAR volumes cannot be joined into one file, but Koffer opens and extracts them directly.".into())),
         _ => return Err(OpError::Failed("This is not part of a split archive (name.001, name.002, ...).".into())),
     }
     let out = util::unique_path(&parts[0].with_file_name(&first[..first.len() - 4]));

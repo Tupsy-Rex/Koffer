@@ -7,17 +7,17 @@ mod core;
 use serde_json::json;
 use std::path::PathBuf;
 
-const HELP: &str = "QRAR - archive manager for KDE Plasma
+const HELP: &str = "Koffer - archive manager for KDE Plasma
 
 Usage:
-  qrar [PATH]                      Open a folder or an archive
-  qrar --add FILES...              Show the \"Archive name and parameters\" dialog
-  qrar --add-to ARCHIVE FILES...   Add files to ARCHIVE with default settings
-  qrar --extract ARCHIVES...       Show the \"Extraction path and options\" dialog
-  qrar --extract-here ARCHIVES...  Extract next to the archive
-  qrar --extract-subdir ARCHIVES...  Extract each archive to a folder named after it
-  qrar --extract-smart ARCHIVES...   Extract here; several top-level items get their own folder
-  qrar --help
+  koffer [PATH]                      Open a folder or an archive
+  koffer --add FILES...              Show the \"Archive name and parameters\" dialog
+  koffer --add-to ARCHIVE FILES...   Add files to ARCHIVE with default settings
+  koffer --extract ARCHIVES...       Show the \"Extraction path and options\" dialog
+  koffer --extract-here ARCHIVES...  Extract next to the archive
+  koffer --extract-subdir ARCHIVES...  Extract each archive to a folder named after it
+  koffer --extract-smart ARCHIVES...   Extract here; several top-level items get their own folder
+  koffer --help
 
 ";
 
@@ -30,6 +30,9 @@ fn absolute(p: &str) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    for m in core::util::migrate_legacy() {
+        eprintln!("koffer: moved {m} (QRAR is now called Koffer)");
+    }
     // command line mode: no window, no Qt event loop
     if args.first().map(|a| cli::COMMANDS.contains(&a.as_str())).unwrap_or(false) {
         core::util::cleanup_stale();
@@ -64,7 +67,7 @@ fn main() {
     let headless = req["mode"] != "browse" && req["mode"] != "selftest" && req["mode"] != "bench";
     let _ = bridge::STARTUP.set(req);
     core::ops::set_trash_fn(bridge::qobject::move_to_trash);
-    let code = bridge::qobject::qrar_run(headless);
+    let code = bridge::qobject::koffer_run(headless);
     core::util::cleanup_temp();
     std::process::exit(code);
 }

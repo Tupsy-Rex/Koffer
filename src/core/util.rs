@@ -222,7 +222,7 @@ pub fn temp_root() -> &'static Path {
     static P: OnceLock<PathBuf> = OnceLock::new();
     P.get_or_init(|| {
         let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let p = base.join(format!("qrar-{}", std::process::id()));
+        let p = base.join(format!("koffer-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&p);
         p
     })
@@ -308,13 +308,14 @@ fn registry_path() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"));
-    base.join("qrar").join("pending.txt")
+    base.join("koffer").join("pending.txt")
 }
 
-/// Only paths QRAR itself creates may ever be cleaned up.
+/// Only paths Koffer itself creates may ever be cleaned up.
 fn is_ours(p: &Path) -> bool {
     let n = file_name_of(p);
-    n.starts_with(".qrar-extract-") || (n.starts_with('.') && n.contains(".qrar-") && n.ends_with(".tmp"))
+    // "qrar" is Koffer's former name: leftovers of old runs are cleaned up too
+    ["koffer", "qrar"].iter().any(|app| n.starts_with(&format!(".{app}-extract-")) || (n.starts_with('.') && n.contains(&format!(".{app}-")) && n.ends_with(".tmp")))
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -339,7 +340,7 @@ fn edit_registry(reg: &Path, f: impl FnOnce(Vec<(u32, PathBuf)>) -> Vec<(u32, Pa
     let _ = std::fs::write(reg, text);
 }
 
-/// Records a staging folder or temp file so it can be removed if QRAR is killed.
+/// Records a staging folder or temp file so it can be removed if Koffer is killed.
 pub fn register_temp(p: &Path) {
     let pid = std::process::id();
     let p = p.to_path_buf();
@@ -380,7 +381,7 @@ fn cleanup_temp_roots(dir: &Path) -> usize {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if let Some(pid) = name.strip_prefix("qrar-").and_then(|n| n.parse::<u32>().ok()) {
+            if let Some(pid) = name.strip_prefix("koffer-").or_else(|| name.strip_prefix("qrar-")).and_then(|n| n.parse::<u32>().ok()) {
                 if pid != std::process::id() && !pid_alive(pid) && e.path().is_dir() && std::fs::remove_dir_all(e.path()).is_ok() {
                     removed += 1;
                 }
@@ -390,7 +391,33 @@ fn cleanup_temp_roots(dir: &Path) -> usize {
     removed
 }
 
-/// Removes leftovers of QRAR processes that no longer run. Returns how many were removed.
+/// Moves data from Koffer's former name (QRAR) to its own folders, once: ~/.config/qrar,
+/// ~/.local/state/qrar and ~/.cache/qrar become .../koffer, and qrar.log becomes koffer.log.
+/// Existing koffer folders are never overwritten. Returns what was moved.
+pub fn migrate_legacy() -> Vec<String> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let base = |var: &str, fallback: &str| std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| home.join(fallback));
+    migrate_legacy_in(&base("XDG_CONFIG_HOME", ".config"), &base("XDG_STATE_HOME", ".local/state"), &base("XDG_CACHE_HOME", ".cache"))
+}
+
+pub fn migrate_legacy_in(config: &Path, state: &Path, cache: &Path) -> Vec<String> {
+    let mut moved = Vec::new();
+    for b in [config, state, cache] {
+        let (old, new) = (b.join("qrar"), b.join("koffer"));
+        if old.is_dir() && !new.exists() && std::fs::rename(&old, &new).is_ok() {
+            moved.push(format!("{} -> {}", old.display(), new.display()));
+        }
+    }
+    let logs = state.join("koffer");
+    for (old, new) in [("qrar.log", "koffer.log"), ("qrar.log.1", "koffer.log.1")] {
+        if logs.join(old).is_file() && !logs.join(new).exists() && std::fs::rename(logs.join(old), logs.join(new)).is_ok() {
+            moved.push(format!("{old} -> {new}"));
+        }
+    }
+    moved
+}
+
+/// Removes leftovers of Koffer processes that no longer run. Returns how many were removed.
 pub fn cleanup_stale() -> usize {
     let mut n = cleanup_registry(&registry_path());
     if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
@@ -436,10 +463,10 @@ mod tests {
         let base = new_temp_dir("hygiene");
         let reg = base.join("pending.txt");
         let dead = 999_999_999u32; // above pid_max, never alive
-        let staging = base.join(".qrar-extract-1-0");
-        let tmpfile = base.join(".a.tar.gz.qrar-1.tmp");
+        let staging = base.join(".koffer-extract-1-0");
+        let tmpfile = base.join(".a.tar.gz.koffer-1.tmp");
         let foreign = base.join("not-ours");
-        let alive = base.join(".qrar-extract-2-0");
+        let alive = base.join(".koffer-extract-2-0");
         for d in [&staging, &foreign, &alive] {
             std::fs::create_dir_all(d.join("x")).unwrap();
         }
@@ -456,10 +483,31 @@ mod tests {
         assert!(alive.exists(), "never touch a running process's files");
         let left = std::fs::read_to_string(&reg).unwrap();
         assert_eq!(left.lines().count(), 1);
-        // stale qrar-<pid> temp roots
-        std::fs::create_dir_all(base.join(format!("qrar-{dead}")).join("y")).unwrap();
-        std::fs::create_dir_all(base.join("qrar-notapid")).unwrap();
+        // stale koffer-<pid> temp roots
+        std::fs::create_dir_all(base.join(format!("koffer-{dead}")).join("y")).unwrap();
+        std::fs::create_dir_all(base.join("koffer-notapid")).unwrap();
         assert_eq!(cleanup_temp_roots(&base), 1);
-        assert!(base.join("qrar-notapid").exists());
+        assert!(base.join("koffer-notapid").exists());
+    }
+
+    #[test]
+    fn migrates_from_the_former_name_once() {
+        let d = new_temp_dir("migrate");
+        let (config, state, cache) = (d.join("config"), d.join("state"), d.join("cache"));
+        std::fs::create_dir_all(config.join("qrar")).unwrap();
+        std::fs::write(config.join("qrar/settings.json"), r#"{"favorites":[1]}"#).unwrap();
+        std::fs::create_dir_all(state.join("qrar")).unwrap();
+        std::fs::write(state.join("qrar/qrar.log"), "old log").unwrap();
+        std::fs::create_dir_all(cache.join("koffer")).unwrap(); // already migrated: left alone
+        std::fs::create_dir_all(cache.join("qrar")).unwrap();
+        let moved = migrate_legacy_in(&config, &state, &cache);
+        assert_eq!(std::fs::read_to_string(config.join("koffer/settings.json")).unwrap(), r#"{"favorites":[1]}"#);
+        assert_eq!(std::fs::read_to_string(state.join("koffer/koffer.log")).unwrap(), "old log");
+        assert!(cache.join("qrar").exists(), "an existing koffer folder is never overwritten");
+        assert_eq!(moved.len(), 3, "{moved:?}");
+        assert!(migrate_legacy_in(&config, &state, &cache).is_empty(), "second run does nothing");
+        // leftovers of old QRAR runs are still recognized
+        assert!(is_ours(Path::new("/x/.qrar-extract-12-0")) && is_ours(Path::new("/x/.a.tar.gz.qrar-9.tmp")));
     }
 }
+

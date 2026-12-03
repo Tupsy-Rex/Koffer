@@ -1,4 +1,4 @@
-# QRAR Roadmap
+# Koffer Roadmap
 
 Goal: match the classic Windows archiver click for click, then go past it by using what a native KDE/Linux app can do that it can't.
 
@@ -20,7 +20,7 @@ Effort: **S** = an evening, **M** = a few days, **L** = a week or more.
 
 # Roadmap 2
 
-Roadmap 1 is nearly finished: QRAR already matches the classic archiver's workflow and goes well past it. Roadmap 2 is about four things: making it **robust** at scale, needing **fewer outside tools**, being **nicer to use every day**, and making it **easy to install and share**.
+Roadmap 1 is nearly finished: Koffer already matches the classic archiver's workflow and goes well past it. Roadmap 2 is about four things: making it **robust** at scale, needing **fewer outside tools**, being **nicer to use every day**, and making it **easy to install and share**.
 
 Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more.
 
@@ -30,7 +30,7 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 |---|---|---|---|
 | 4.1 | **Big-archive benchmark in CI:** generate an archive with 200,000 entries and time open, scroll, select-all, search and extract. Fail CI on large slowdowns. | Every feature so far was checked on small fixtures. This catches performance regressions before users do. | M |
 | 4.2 | **Fuzz the parsers** (`cargo fuzz`): the 7-Zip listing parser, the ZIP comment writer, tar reading, the manifest parser and the CLI argument parser. | Archives come from strangers, and malformed input must never crash or corrupt. | M |
-| 4.3 | **Persistent error log:** `~/.local/state/qrar/qrar.log` holds the job history with failures and their 7-Zip output; Help → Show log. | When something goes wrong you can see what happened, without rerunning anything in a terminal. | S |
+| 4.3 | **Persistent error log:** `~/.local/state/koffer/koffer.log` holds the job history with failures and their 7-Zip output; Help → Show log. | When something goes wrong you can see what happened, without rerunning anything in a terminal. | S |
 | 4.4 | **Accessibility pass:** screen-reader names on every control, full keyboard reach in all dialogs, high-contrast and large-font check. | Desktop apps should work for everyone. | M |
 | 4.5 | **Translations, end to end:** make the Rust-side messages translatable too, and ship a first complete translation as proof. | The scaffolding exists but nothing is translated yet. | M |
 
@@ -59,7 +59,7 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 
 | # | Item | Why | Effort |
 |---|---|---|---|
-| 7.1 | **AUR package** (from 3.4): `qrar-git` PKGBUILD, built and checked with `namcap` in CI. | Installs and updates like any other Arch package. | M |
+| 7.1 | **AUR package** (from 3.4): `koffer-git` PKGBUILD, built and checked with `namcap` in CI. | Installs and updates like any other Arch package. | M |
 | 7.2 | **Tagged releases:** version numbers, CHANGELOG, and GitHub releases with a prebuilt tarball made by CI. | A stable thing to install and to refer to. | S |
 | 7.3 | **App icon and user guide** (from 3.5): an original SVG icon, and a short guide opened with F1 (Markdown, rendered in-app). | Looks finished; questions get answered. | M |
 | 7.4 | **Shell completions** for the CLI (bash, zsh, fish), installed by `install.sh` and the package. | Tab completion makes the CLI pleasant. | S |
@@ -84,7 +84,7 @@ These make everything after them cheaper and safer.
 | 0.1 | **Real list model instead of JSON rows.** Replace the `rows` JSON string with a Rust `QAbstractListModel` (cxx-qt supports it). | Today the whole folder is serialized and re-parsed on every change. That's fine for 1,000 entries but slow for 100,000+. A real model also lets selection survive refreshes cleanly. | M |
 | 0.2 | **CI on GitHub Actions:** `cargo build`, `cargo test`, `cargo clippy`, and QML lint (`qmllint`). | Catch breakage on every push. | S |
 | 0.3 | **UI smoke tests** using `QT_QPA_PLATFORM=offscreen`: open each dialog, run the add/extract/test flows, assert there are no QML warnings. | The dialogs are currently only checked by hand. | M |
-| 0.4 | **Crash hygiene:** on startup, remove stale `.qrar-extract-*` staging folders and old `qrar-<pid>` temp folders. | A killed process can leave staging folders behind today. | S |
+| 0.4 | **Crash hygiene:** on startup, remove stale `.koffer-extract-*` staging folders and old `koffer-<pid>` temp folders. | A killed process can leave staging folders behind today. | S |
 | 0.5 | **Clean up the compiler warnings,** and use the `method` and `attrs` entry fields (show them as optional columns). | Hygiene. | S |
 | 0.6 | **Translations scaffolding** (Qt `qsTr` + `.ts` files). | It has to be done before strings multiply. | S |
 
@@ -134,7 +134,7 @@ These make everything after them cheaper and safer.
 |---|---|---|---|
 | 2.14 | **Job queue:** run or queue several operations, with a jobs panel. | The backend already isolates jobs; this needs a list instead of one slot. | L |
 | 2.15 | **Tabs** (several folders or archives open at once). | | L |
-| 2.16 | **Scriptable CLI:** `qrar a/x/l/t` with JSON output for `l`, for use in scripts without the GUI. | Reuses `core::ops` directly. | M |
+| 2.16 | **Scriptable CLI:** `koffer a/x/l/t` with JSON output for `l`, for use in scripts without the GUI. | Reuses `core::ops` directly. | M |
 | 2.17 | **Watch-folder automation:** auto-extract or auto-archive files dropped into a chosen folder. | Niche but nice. | M |
 
 ## Phase 3: Engine and distribution
@@ -144,7 +144,7 @@ These make everything after them cheaper and safer.
 | 3.1 | **Pure-Rust ZIP backend** (`zip` crate) for per-file progress, streaming previews and comment editing; 7-Zip remains the fallback. | Fewer external-process round trips. | L |
 | 3.2 | **Parallel compression** for tar.zst and tar.xz (multithreaded encoders). | Big speed-up on many-core CPUs. | S |
 | 3.3 | **Benchmark page** comparing formats and levels on the user's own sample files (size vs time chart). | Helps choose a format. | M |
-| 3.4 | **Packaging:** AUR `PKGBUILD` (`qrar-git`), Flatpak manifest, AppImage, plus release builds via GitHub Actions. | | M |
+| 3.4 | **Packaging:** AUR `PKGBUILD` (`koffer-git`), Flatpak manifest, AppImage, plus release builds via GitHub Actions. | | M |
 | 3.5 | **App icon of its own** and a short user guide. | | S |
 
 ---

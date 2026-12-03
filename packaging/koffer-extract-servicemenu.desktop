@@ -2,30 +2,30 @@
 Type=Service
 MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/x-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-cd-image;application/vnd.ms-cab-compressed;application/java-archive;application/x-cpio;
 Actions=extract;extractSmart;extractHere;extractSub;test;
-X-KDE-Submenu=QRAR
+X-KDE-Submenu=Koffer
 X-KDE-Priority=TopLevel
 
 [Desktop Action extract]
 Name=Extract files...
 Icon=archive-extract
-Exec=qrar --extract %F
+Exec=koffer --extract %F
 
 [Desktop Action extractSmart]
 Name=Extract Here (smart)
 Icon=archive-extract
-Exec=qrar --extract-smart %F
+Exec=koffer --extract-smart %F
 
 [Desktop Action extractHere]
 Name=Extract Here
 Icon=archive-extract
-Exec=qrar --extract-here %F
+Exec=koffer --extract-here %F
 
 [Desktop Action extractSub]
 Name=Extract to subfolder
 Icon=archive-extract
-Exec=qrar --extract-subdir %F
+Exec=koffer --extract-subdir %F
 
 [Desktop Action test]
-Name=Open in QRAR
+Name=Open in Koffer
 Icon=package-x-generic
-Exec=qrar %f
+Exec=koffer %f

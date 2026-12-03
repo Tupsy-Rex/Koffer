@@ -783,7 +783,7 @@
     </message>
     <message>
         <location filename="../qml/Main.qml" line="262"/>
-        <source>&amp;About QRAR</source>
+        <source>&amp;About Koffer</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -818,7 +818,7 @@
     </message>
     <message>
         <location filename="../qml/Main.qml" line="501"/>
-        <source>QRAR</source>
+        <source>Koffer</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

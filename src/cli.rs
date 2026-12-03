@@ -1,4 +1,4 @@
-//! Scriptable command line: `qrar a|x|l|t|d ...` runs the archive core without starting the GUI.
+//! Scriptable command line: `koffer a|x|l|t|d ...` runs the archive core without starting the GUI.
 //! Progress goes to stderr (only on a terminal), results to stdout.
 //! Exit codes: 0 success, 1 problems found (test), 2 failure, 3 cancelled / password missing.
 
@@ -13,14 +13,14 @@ use std::sync::Mutex;
 pub const COMMANDS: [&str; 5] = ["a", "x", "l", "t", "d"];
 
 pub const HELP: &str = "Command line mode (no window):
-  qrar a [-m0..5] [-p PASS] [-v SIZE] [-x MASK]... [--delete] ARCHIVE FILES...
+  koffer a [-m0..5] [-p PASS] [-v SIZE] [-x MASK]... [--delete] ARCHIVE FILES...
                                    Add files (format from the extension: .7z .zip .tar[.gz|.bz2|.xz|.zst] .sh)
-  qrar x [-p PASS] [-y | -n | -r] ARCHIVE [DEST]
+  koffer x [-p PASS] [-y | -n | -r] ARCHIVE [DEST]
                                    Extract with full paths (default DEST: current folder).
                                    -y overwrite, -n skip existing (default), -r rename new files
-  qrar l [-p PASS] [--json] ARCHIVE  List contents
-  qrar t [-p PASS] ARCHIVE           Test integrity (exit 1 if problems are found)
-  qrar d [-p PASS] ARCHIVE PATHS...  Delete entries from an archive
+  koffer l [-p PASS] [--json] ARCHIVE  List contents
+  koffer t [-p PASS] ARCHIVE           Test integrity (exit 1 if problems are found)
+  koffer d [-p PASS] ARCHIVE PATHS...  Delete entries from an archive
   Options: -q quiet (no progress). Exit codes: 0 ok, 1 problems found, 2 failure, 3 cancelled.
 ";
 
@@ -157,16 +157,16 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
     let o = match parse(rest) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("qrar: {e}\n\n{HELP}");
+            eprintln!("koffer: {e}\n\n{HELP}");
             return 2;
         }
     };
     let Some(archive) = o.rest.first().map(|a| abs(a)) else {
-        eprintln!("qrar: missing ARCHIVE\n\n{HELP}");
+        eprintln!("koffer: missing ARCHIVE\n\n{HELP}");
         return 2;
     };
     if cmd != "a" && !ops::first_volume(&archive).exists() {
-        eprintln!("qrar: no such file: {}", archive.display());
+        eprintln!("koffer: no such file: {}", archive.display());
         return 2;
     }
     let ctx = make_ctx(&o);
@@ -174,11 +174,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
         "a" => {
             let files: Vec<PathBuf> = o.rest[1..].iter().map(|f| abs(f)).collect();
             if files.is_empty() {
-                eprintln!("qrar: nothing to add");
+                eprintln!("koffer: nothing to add");
                 return 2;
             }
             let Some(format) = ops::formats().into_iter().filter(|f| f.available).find(|f| archive.to_string_lossy().to_lowercase().ends_with(f.ext)).map(|f| f.id) else {
-                eprintln!("qrar: cannot tell the format from {} (use .7z, .zip, .tar.gz, ...)", archive.display());
+                eprintln!("koffer: cannot tell the format from {} (use .7z, .zip, .tar.gz, ...)", archive.display());
                 return 2;
             };
             // group by parent folder so each file keeps a short path inside the archive
@@ -258,7 +258,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
         "d" => {
             let paths: Vec<String> = o.rest[1..].to_vec();
             if paths.is_empty() {
-                eprintln!("qrar: nothing to delete");
+                eprintln!("koffer: nothing to delete");
                 return 2;
             }
             match ops::open(&ctx, &archive).and_then(|mut a| ops::delete(&ctx, &mut a, &paths)) {
@@ -271,7 +271,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
             }
         }
         other => {
-            eprintln!("qrar: unknown command {other}\n\n{HELP}");
+            eprintln!("koffer: unknown command {other}\n\n{HELP}");
             2
         }
     };

@@ -16,34 +16,34 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QWindow>
-#ifdef QRAR_HAVE_KWINDOWSYSTEM
+#ifdef KOFFER_HAVE_KWINDOWSYSTEM
 #include <KWindowEffects>
 #endif
 #include <QLocale>
 #include <QStandardPaths>
 #include <QTranslator>
 
-int32_t qrar_run(bool headless)
+int32_t koffer_run(bool headless)
 {
     static int argc = 1;
-    static char arg0[] = "qrar";
+    static char arg0[] = "koffer";
     static char *argv[] = {arg0, nullptr};
-    QApplication::setApplicationName(QStringLiteral("qrar"));
-    QApplication::setApplicationDisplayName(QStringLiteral("QRAR"));
-    QApplication::setOrganizationName(QStringLiteral("QRAR"));
-    QApplication::setDesktopFileName(QStringLiteral("org.qrar.QRAR"));
+    QApplication::setApplicationName(QStringLiteral("koffer"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Koffer"));
+    QApplication::setOrganizationName(QStringLiteral("Koffer"));
+    QApplication::setDesktopFileName(QStringLiteral("org.koffer.Koffer"));
     QApplication app(argc, argv);
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("package-x-generic")));
-    // Translations: qrar_<locale>.qm from QRAR_TRANSLATIONS, the user's data dir, or the install prefix.
+    // Translations: koffer_<locale>.qm from KOFFER_TRANSLATIONS, the user's data dir, or the install prefix.
     auto *translator = new QTranslator(&app);
     QStringList dirs;
-    if (!qEnvironmentVariableIsEmpty("QRAR_TRANSLATIONS"))
-        dirs << qEnvironmentVariable("QRAR_TRANSLATIONS");
-    dirs << QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/qrar/translations")
-         << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/qrar/translations")
-         << QStringLiteral("/usr/share/qrar/translations");
+    if (!qEnvironmentVariableIsEmpty("KOFFER_TRANSLATIONS"))
+        dirs << qEnvironmentVariable("KOFFER_TRANSLATIONS");
+    dirs << QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/koffer/translations")
+         << QCoreApplication::applicationDirPath() + QStringLiteral("/../share/koffer/translations")
+         << QStringLiteral("/usr/share/koffer/translations");
     for (const QString &dir : dirs) {
-        if (translator->load(QLocale(), QStringLiteral("qrar"), QStringLiteral("_"), dir)) {
+        if (translator->load(QLocale(), QStringLiteral("koffer"), QStringLiteral("_"), dir)) {
             QCoreApplication::installTranslator(translator);
             break;
         }
@@ -54,7 +54,7 @@ int32_t qrar_run(bool headless)
     QQuickWindow::setDefaultAlphaBuffer(true);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("headless"), headless}});
-    engine.loadFromModule("org.qrar.app", "Main");
+    engine.loadFromModule("org.koffer.app", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
     return app.exec();
@@ -134,10 +134,10 @@ bool notify(rust::Str summary, rust::Str body, rust::Str icon, rust::Str url)
                                                       QStringLiteral("org.freedesktop.Notifications"),
                                                       QStringLiteral("Notify"));
     QVariantMap hints;
-    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("org.qrar.QRAR"));
+    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("org.koffer.Koffer"));
     if (url.size() > 0)
         hints.insert(QStringLiteral("x-kde-urls"), QStringList{qs(url)});
-    msg << QStringLiteral("QRAR") << uint(0) << qs(icon) << qs(summary) << qs(body) << QStringList() << hints << int(-1);
+    msg << QStringLiteral("Koffer") << uint(0) << qs(icon) << qs(summary) << qs(body) << QStringList() << hints << int(-1);
     QDBusReply<uint> reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
     return reply.isValid();
 }
@@ -152,7 +152,7 @@ rust::String jobview_start(rust::Str title, rust::Str icon)
 {
     QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kuiserver"), QStringLiteral("/JobViewServer"),
                                                     QStringLiteral("org.kde.JobViewServer"), QStringLiteral("requestView"));
-    m << QStringLiteral("QRAR") << qs(icon) << int(0); // capabilities 0: cancel/pause stay in QRAR's window
+    m << QStringLiteral("Koffer") << qs(icon) << int(0); // capabilities 0: cancel/pause stay in Koffer's window
     QDBusReply<QDBusObjectPath> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 1500);
     if (!r.isValid())
         return rust::String();
@@ -195,8 +195,10 @@ static QDBusMessage walletCall(const char *method)
     return QDBusMessage::createMethodCall(QStringLiteral("org.kde.kwalletd6"), QStringLiteral("/modules/kwalletd6"),
                                           QStringLiteral("org.kde.KWallet"), QString::fromLatin1(method));
 }
-static const QString kWalletFolder = QStringLiteral("QRAR Archives");
-static const QString kAppId = QStringLiteral("QRAR");
+static const QString kWalletFolder = QStringLiteral("Koffer Archives");
+// passwords saved while the app was still called QRAR
+static const QString kLegacyWalletFolder = QStringLiteral("QRAR Archives");
+static const QString kAppId = QStringLiteral("Koffer");
 
 bool wallet_available()
 {
@@ -204,7 +206,7 @@ bool wallet_available()
     return r.isValid() && r.value();
 }
 
-// Opens the local wallet; KWallet may ask the user to unlock it or allow QRAR. Returns -1 on failure.
+// Opens the local wallet; KWallet may ask the user to unlock it or allow Koffer. Returns -1 on failure.
 static int walletHandle()
 {
     if (!wallet_available())
@@ -226,7 +228,15 @@ rust::String wallet_read(rust::Str key)
     QDBusMessage m = walletCall("readPassword");
     m << h << kWalletFolder << qs(key) << kAppId;
     QDBusReply<QString> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 5000);
-    const QByteArray v = r.isValid() ? r.value().toUtf8() : QByteArray();
+    QString value = r.isValid() ? r.value() : QString();
+    if (value.isEmpty()) {
+        QDBusMessage legacy = walletCall("readPassword");
+        legacy << h << kLegacyWalletFolder << qs(key) << kAppId;
+        QDBusReply<QString> lr = QDBusConnection::sessionBus().call(legacy, QDBus::Block, 5000);
+        if (lr.isValid())
+            value = lr.value();
+    }
+    const QByteArray v = value.toUtf8();
     return rust::String(v.constData(), size_t(v.size()));
 }
 
@@ -246,9 +256,9 @@ bool wallet_write(rust::Str key, rust::Str value)
 
 void set_window_blur(bool enabled)
 {
-#ifdef QRAR_HAVE_KWINDOWSYSTEM
+#ifdef KOFFER_HAVE_KWINDOWSYSTEM
     for (QWindow *w : QGuiApplication::topLevelWindows())
-        if (w->objectName() == QLatin1String("qrarMain"))
+        if (w->objectName() == QLatin1String("kofferMain"))
             KWindowEffects::enableBlurBehind(w, enabled);
 #else
     Q_UNUSED(enabled);

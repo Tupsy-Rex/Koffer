@@ -1,6 +1,6 @@
 #!/bin/sh
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-rm -f "$BIN/qrar" "$DATA/applications/org.qrar.QRAR.desktop" "$DATA/metainfo/org.qrar.QRAR.metainfo.xml" "$DATA/kio/servicemenus/qrar.desktop" "$DATA/kio/servicemenus/qrar-extract.desktop"
-rm -rf "$DATA/qrar/translations"
-echo "QRAR removed."
+rm -f "$BIN/koffer" "$DATA/applications/org.koffer.Koffer.desktop" "$DATA/metainfo/org.koffer.Koffer.metainfo.xml" "$DATA/kio/servicemenus/koffer.desktop" "$DATA/kio/servicemenus/koffer-extract.desktop"
+rm -rf "$DATA/koffer/translations"
+echo "Koffer removed."

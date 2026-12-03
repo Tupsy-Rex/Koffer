@@ -48,7 +48,7 @@ fn roundtrip(fmt: &str, name: &str) {
     ops::extract(&ctx, &mut o2, &["sub/b.txt".into(), "sub/deeper".into()], "sub", &opts).unwrap();
     assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "world");
     assert_eq!(fs::read_to_string(out.join("deeper/a.txt")).unwrap(), "hello");
-    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".qrar")));
+    assert!(fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".koffer")));
     // skip-existing keeps the modified file
     fs::write(out.join("b.txt"), "local").unwrap();
     let skip = ExtractOpts { overwrite: 2, ..opts.clone() };

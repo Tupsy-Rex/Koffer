@@ -29,14 +29,14 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=cpp/host.cpp");
     println!("cargo:rerun-if-changed=cpp/host.h");
-    // Optional: KWindowSystem lets the frosted-window setting ask KWin to blur behind QRAR.
+    // Optional: KWindowSystem lets the frosted-window setting ask KWin to blur behind Koffer.
     let kws = std::process::Command::new("pkg-config")
         .args(["--cflags-only-I", "KF6WindowSystem"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|f| f.strip_prefix("-I").map(String::from)).collect::<Vec<_>>());
-    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.qrar.app").qml_files(qml));
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.koffer.app").qml_files(qml));
     let builder = match kws {
         Some(dirs) => {
             println!("cargo:rustc-link-lib=KF6WindowSystem");
@@ -46,7 +46,7 @@ fn main() {
                     for d in &dirs {
                         cc.include(d);
                     }
-                    cc.define("QRAR_HAVE_KWINDOWSYSTEM", None);
+                    cc.define("KOFFER_HAVE_KWINDOWSYSTEM", None);
                 })
             }
         }

@@ -1,21 +1,27 @@
 #!/bin/sh
-# Builds QRAR and installs it for the current user (no root needed).
+# Builds Koffer and installs it for the current user (no root needed).
 set -e
 cd "$(dirname "$0")"
 cargo build --release
+# QRAR is now called Koffer: remove the old install so there are not two apps
+DATA_OLD="${XDG_DATA_HOME:-$HOME/.local/share}"
+rm -f "${XDG_BIN_HOME:-$HOME/.local/bin}/qrar" "$DATA_OLD/applications/org.qrar.QRAR.desktop" \
+      "$DATA_OLD/kio/servicemenus/qrar.desktop" "$DATA_OLD/kio/servicemenus/qrar-extract.desktop" \
+      "$DATA_OLD/metainfo/org.qrar.QRAR.metainfo.xml"
+rm -rf "$DATA_OLD/qrar/translations"
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-install -Dm755 target/release/qrar "$BIN/qrar"
-install -Dm644 packaging/org.qrar.QRAR.desktop "$DATA/applications/org.qrar.QRAR.desktop"
-install -Dm644 packaging/org.qrar.QRAR.metainfo.xml "$DATA/metainfo/org.qrar.QRAR.metainfo.xml"
-install -Dm755 packaging/qrar-servicemenu.desktop "$DATA/kio/servicemenus/qrar.desktop"
-install -Dm755 packaging/qrar-extract-servicemenu.desktop "$DATA/kio/servicemenus/qrar-extract.desktop"
-# compiled translations (i18n/qrar_<locale>.ts -> .qm), if any exist
+install -Dm755 target/release/koffer "$BIN/koffer"
+install -Dm644 packaging/org.koffer.Koffer.desktop "$DATA/applications/org.koffer.Koffer.desktop"
+install -Dm644 packaging/org.koffer.Koffer.metainfo.xml "$DATA/metainfo/org.koffer.Koffer.metainfo.xml"
+install -Dm755 packaging/koffer-servicemenu.desktop "$DATA/kio/servicemenus/koffer.desktop"
+install -Dm755 packaging/koffer-extract-servicemenu.desktop "$DATA/kio/servicemenus/koffer-extract.desktop"
+# compiled translations (i18n/koffer_<locale>.ts -> .qm), if any exist
 LRELEASE=$(command -v lrelease6 || command -v lrelease || echo /usr/lib/qt6/bin/lrelease)
-for ts in i18n/qrar_*.ts; do
+for ts in i18n/koffer_*.ts; do
     [ -e "$ts" ] || continue
-    mkdir -p "$DATA/qrar/translations"
-    "$LRELEASE" -silent "$ts" -qm "$DATA/qrar/translations/$(basename "${ts%.ts}").qm"
+    mkdir -p "$DATA/koffer/translations"
+    "$LRELEASE" -silent "$ts" -qm "$DATA/koffer/translations/$(basename "${ts%.ts}").qm"
 done
 command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/applications" || true
-echo "Installed qrar to $BIN. Make sure $BIN is on your PATH."
+echo "Installed koffer to $BIN. Make sure $BIN is on your PATH."

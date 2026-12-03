@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=QRAR
+Name=Koffer
 GenericName=Archive Manager
 Comment=Create, browse and extract archives
-Exec=qrar %F
+Exec=koffer %F
 Icon=package-x-generic
 Terminal=false
 Categories=Qt;KDE;Utility;Archiving;Compression;

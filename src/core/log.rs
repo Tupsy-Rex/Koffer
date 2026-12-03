@@ -1,5 +1,5 @@
-//! Persistent job log: one entry per finished job in $XDG_STATE_HOME/qrar/qrar.log
-//! (~/.local/state/qrar/qrar.log), rotated to qrar.log.1 at 1 MB. Local only.
+//! Persistent job log: one entry per finished job in $XDG_STATE_HOME/koffer/koffer.log
+//! (~/.local/state/koffer/koffer.log), rotated to koffer.log.1 at 1 MB. Local only.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,12 +12,12 @@ static LOCK: Mutex<()> = Mutex::new(());
 pub fn path() -> PathBuf {
     // tests never touch the user's real log
     if cfg!(test) {
-        return crate::core::util::temp_root().join("test-state/qrar/qrar.log");
+        return crate::core::util::temp_root().join("test-state/koffer/koffer.log");
     }
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
-    base.join("qrar").join("qrar.log")
+    base.join("koffer").join("koffer.log")
 }
 
 /// Appends one entry to the default log. Errors are ignored: logging must never break a job.
@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn appends_and_rotates() {
         let d = util::new_temp_dir("log");
-        let f = d.join("qrar.log");
+        let f = d.join("koffer.log");
         append_to(&f, "gui", "extract", "Extracting a.zip", true, "", &[]).unwrap();
         append_to(&f, "cli", "test", "Testing b.7z", false, "Errors were found", &["CRC Failed : x.txt".into()]).unwrap();
         let text = std::fs::read_to_string(&f).unwrap();
@@ -68,7 +68,7 @@ mod tests {
         // past 1 MB the log is rotated
         std::fs::write(&f, vec![b'x'; (MAX_BYTES + 10) as usize]).unwrap();
         append_to(&f, "gui", "add", "Creating c.7z", true, "", &[]).unwrap();
-        assert!(d.join("qrar.log.1").exists());
+        assert!(d.join("koffer.log.1").exists());
         assert!(std::fs::metadata(&f).unwrap().len() < 1000);
     }
 }

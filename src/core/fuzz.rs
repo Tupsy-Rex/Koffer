@@ -5,7 +5,7 @@
 //! - extracting a corrupted archive never writes outside the destination folder
 //! - path normalization keeps its invariants
 //!
-//! Iterations per target: QRAR_FUZZ_ITERS (default 300; CI uses the default).
+//! Iterations per target: KOFFER_FUZZ_ITERS (default 300; CI uses the default).
 
 use super::entry::{is_unsafe_raw, normalize, Index};
 use super::job::{Choice, Ctx};
@@ -32,7 +32,7 @@ impl Rng {
 }
 
 fn iters() -> usize {
-    std::env::var("QRAR_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(300)
+    std::env::var("KOFFER_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(300)
 }
 
 const INTERESTING: [u8; 8] = [0x00, 0xFF, 0x7F, 0x80, 0x01, b'/', b'.', b'\\'];
