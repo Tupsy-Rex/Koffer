@@ -220,6 +220,7 @@ ApplicationWindow {
     Action { id: actQuit; text: qsTr("E&xit"); icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
     Action { id: actSettings; text: qsTr("&Settings..."); icon.name: "configure"; shortcut: "Ctrl+S"; onTriggered: settingsDialog.openSettings() }
     Action { id: actAddFav; text: qsTr("&Add to favorites..."); icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
+    Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
     // ---------- menus ----------
@@ -289,6 +290,7 @@ ApplicationWindow {
             MenuItem { action: actSettings }
             MenuSeparator {}
             MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+            MenuItem { text: qsTr("&Preview pane") + "\tF9"; checkable: true; checked: root.previewOn; onTriggered: root.previewOn = !root.previewOn }
             MenuItem { text: qsTr("&Flat folders view"); checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
             MenuSeparator {}
             MenuItem { action: actRefresh }
@@ -398,20 +400,115 @@ ApplicationWindow {
                 else root.addExternal(paths)
             }
         }
+        // Preview pane (F9) and archive comment
         Pane {
-            visible: backend.comment.length > 0
-            SplitView.preferredWidth: 260
-            padding: 6
-            ScrollView {
+            id: sidePane
+            visible: root.previewOn || backend.comment.length > 0
+            SplitView.preferredWidth: 300
+            SplitView.minimumWidth: 180
+            padding: 8
+            ColumnLayout {
                 anchors.fill: parent
-                TextArea {
-                    readOnly: true
-                    wrapMode: Text.Wrap
-                    text: backend.comment
-                    font.family: "monospace"
+                spacing: 8
+                ColumnLayout {
+                    visible: root.previewOn
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.previewInfo.name || qsTr("No file selected")
+                        font.bold: true
+                        elide: Text.ElideMiddle
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Image {
+                            anchors.fill: parent
+                            visible: root.previewInfo.kind === "image"
+                            source: root.previewInfo.kind === "image" ? root.previewInfo.url : ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            sourceSize.width: 1024
+                        }
+                        ScrollView {
+                            anchors.fill: parent
+                            visible: root.previewInfo.kind === "text"
+                            TextArea {
+                                readOnly: true
+                                wrapMode: Text.Wrap
+                                text: root.previewInfo.kind === "text" ? root.previewInfo.text : ""
+                                font.family: "monospace"
+                            }
+                        }
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: parent.width
+                            visible: root.previewInfo.kind === "info" || root.previewInfo.kind === undefined
+                            spacing: 6
+                            Kirigami.Icon {
+                                Layout.alignment: Qt.AlignHCenter
+                                source: root.previewInfo.icon || "unknown"
+                                implicitWidth: 64
+                                implicitHeight: 64
+                                visible: !!root.previewInfo.name
+                            }
+                            Label { Layout.alignment: Qt.AlignHCenter; text: root.previewInfo.type || ""; opacity: 0.8 }
+                            Label { Layout.alignment: Qt.AlignHCenter; text: root.previewInfo.note || ""; opacity: 0.7; wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!root.previewInfo.name && !root.previewInfo.isDir
+                        text: (root.previewInfo.size ? root.previewInfo.size + qsTr(" bytes") : "") + (root.previewInfo.modified ? "  ·  " + root.previewInfo.modified : "")
+                        opacity: 0.7
+                        elide: Text.ElideRight
+                    }
+                }
+                GroupBox {
+                    visible: backend.comment.length > 0
+                    title: qsTr("Comment")
+                    Layout.fillWidth: true
+                    Layout.fillHeight: !root.previewOn
+                    Layout.preferredHeight: root.previewOn ? 120 : -1
+                    ScrollView {
+                        anchors.fill: parent
+                        TextArea {
+                            readOnly: true
+                            wrapMode: Text.Wrap
+                            text: backend.comment
+                            font.family: "monospace"
+                        }
+                    }
                 }
             }
         }
+    }
+
+    // ---------- preview plumbing ----------
+    property bool previewOn: false
+    property var previewInfo: ({})
+    function refreshPreview() {
+        if (!root.previewOn) return
+        var i = table.currentIndex
+        if (i >= table.count || backend.rowIsUp(i)) { root.previewInfo = ({}); return }
+        backend.requestPreview(backend.rowName(i))
+    }
+    Timer { id: previewDelay; interval: 150; onTriggered: root.refreshPreview() }
+    Connections {
+        target: table
+        function onCurrentIndexChanged() { if (root.previewOn) previewDelay.restart() }
+    }
+    Connections {
+        target: backend
+        function onCountChanged() { if (root.previewOn) previewDelay.restart() }
+        function onLocationChanged() { if (root.previewOn) previewDelay.restart() }
+        function onPreviewReady(info) { root.previewInfo = root.parseOr(info, {}) }
+    }
+    onPreviewOnChanged: {
+        backend.saveSettings(JSON.stringify({ previewPane: root.previewOn }))
+        if (root.previewOn) refreshPreview()
     }
 
     footer: ToolBar {
@@ -619,6 +716,7 @@ ApplicationWindow {
             Qt.quit()
         }
         refreshFavorites()
+        root.previewOn = root.parseOr(backend.settings(), {}).previewPane === true
         table.forceActiveFocus()
     }
 
@@ -698,6 +796,14 @@ ApplicationWindow {
                     table.setCurrent(i, 0)
                     var it = table.delegateItem(i)
                     check(it !== null && it.size === "6" && it.crc.length === 8, "readme.txt shows size 6 and a CRC32")
+                    root.previewOn = true
+                    root.refreshPreview()
+                    return true
+                },
+                function () {
+                    if (root.previewInfo.name !== "readme.txt" || root.previewInfo.kind === "info" && !root.previewInfo.note) return false
+                    check(root.previewInfo.kind === "text" && root.previewInfo.text === "hello\n", "preview pane shows the text of a file inside the archive")
+                    root.previewOn = false
                     return true
                 },
                 function () {

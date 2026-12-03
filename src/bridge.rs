@@ -63,6 +63,8 @@ pub mod qobject {
         fn temp_modified(self: Pin<&mut Backend>, info: QString);
         #[qsignal]
         fn error(self: Pin<&mut Backend>, message: QString);
+        #[qsignal]
+        fn preview_ready(self: Pin<&mut Backend>, info: QString);
 
         #[qinvokable]
         fn startup(self: Pin<&mut Backend>) -> QString;
@@ -118,6 +120,8 @@ pub mod qobject {
         fn prepare_drag(self: Pin<&mut Backend>, names: &QString) -> QString;
         #[qinvokable]
         fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
+        #[qinvokable]
+        fn request_preview(self: Pin<&mut Backend>, name: &QString);
         #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool);
         #[qinvokable]
@@ -208,7 +212,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -268,6 +272,8 @@ pub struct State {
     background: Option<Arc<AtomicBool>>,
     temps: Vec<TempWatch>,
     settings: Value,
+    preview_gen: Arc<AtomicU64>,
+    preview_dir: Option<PathBuf>,
 }
 
 pub struct BackendRust {
@@ -1633,42 +1639,60 @@ impl qobject::Backend {
     }
 
     pub fn read_view(&self, path: &QString, mode: &QString) -> QString {
-        let path = PathBuf::from(path.to_string());
-        let mode = mode.to_string();
-        let lower = path.to_string_lossy().to_lowercase();
-        let is_image = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico"].iter().any(|e| lower.ends_with(e));
-        if (mode == "auto" || mode == "image") && is_image {
-            return q(json!({"kind": "image", "url": file_url(&path)}).to_string());
+        q(view_json(Path::new(&path.to_string()), &mode.to_string(), 4 * 1024 * 1024).to_string())
+    }
+
+    /// Preview of the named row for the preview pane, answered through `previewReady`.
+    /// Archive entries are extracted silently in a background thread; stale requests are dropped.
+    pub fn request_preview(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        let gen = self.rust().st.preview_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(old) = self.as_mut().st().preview_dir.take() {
+            let _ = std::fs::remove_dir_all(old);
         }
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        let mut data = Vec::new();
-        if let Ok(f) = std::fs::File::open(&path) {
-            use std::io::Read;
-            let _ = f.take(4 * 1024 * 1024).read_to_end(&mut data);
+        let Some(row) = self.row(&name).cloned() else {
+            self.as_mut().preview_ready(q("{}"));
+            return;
+        };
+        let mut base = json!({"name": name, "kind": "info", "icon": row.i, "type": row.t, "size": row.s, "modified": row.m, "isDir": row.d});
+        if row.d {
+            self.as_mut().preview_ready(q(base.to_string()));
+            return;
         }
-        let binary = data.iter().take(8192).any(|&b| b == 0) || std::str::from_utf8(&data[..data.len().min(8192)]).is_err() && String::from_utf8_lossy(&data[..data.len().min(8192)]).matches('\u{FFFD}').count() > 32;
-        if mode == "hex" || (mode == "auto" && binary) {
-            let mut s = String::new();
-            for (i, chunk) in data.chunks(16).take(65536 / 16 * 4).enumerate() {
-                s.push_str(&format!("{:08X}  ", i * 16));
-                for j in 0..16 {
-                    match chunk.get(j) {
-                        Some(b) => s.push_str(&format!("{b:02X} ")),
-                        None => s.push_str("   "),
-                    }
-                    if j == 7 {
-                        s.push(' ');
-                    }
-                }
-                s.push(' ');
-                for &b in chunk {
-                    s.push(if (0x20..0x7f).contains(&b) { b as char } else { '.' });
-                }
-                s.push('\n');
+        let Some(lv) = self.top() else {
+            merge_json(&mut base, preview_of(Path::new(&row.path)));
+            self.as_mut().preview_ready(q(base.to_string()));
+            return;
+        };
+        let Some(entry) = lv.arc.index.get(&row.path).cloned() else { return };
+        if entry.size > 32 * 1024 * 1024 {
+            base["note"] = json!("Too large to preview");
+            self.as_mut().preview_ready(q(base.to_string()));
+            return;
+        }
+        if entry.encrypted && lv.arc.password.is_none() {
+            base["note"] = json!("Encrypted: open it once with the password to preview");
+            self.as_mut().preview_ready(q(base.to_string()));
+            return;
+        }
+        // a one-entry index keeps this cheap even for huge archives
+        let mut mini = Opened { path: lv.arc.path.clone(), index: Index::new(vec![entry]), props: Default::default(), password: lv.arc.password.clone() };
+        let gen_now = self.rust().st.preview_gen.clone();
+        let tmp = util::new_temp_dir("preview");
+        self.as_mut().st().preview_dir = Some(tmp.clone());
+        let thread = self.qt_thread();
+        let inner = row.path.clone();
+        std::thread::spawn(move || {
+            let ctx = Ctx::silent(Choice::No);
+            match ops::extract_raw(&ctx, &mut mini, std::slice::from_ref(&inner), &tmp) {
+                Ok(_) => merge_json(&mut base, preview_of(&tmp.join(&inner))),
+                Err(_) => base["note"] = json!("Preview not available"),
             }
-            return q(json!({"kind": "hex", "text": s, "size": util::group(size), "truncated": size > 262144}).to_string());
-        }
-        q(json!({"kind": "text", "text": String::from_utf8_lossy(&data), "size": util::group(size), "truncated": size > data.len() as u64}).to_string())
+            if gen_now.load(Ordering::SeqCst) == gen {
+                let info = base.to_string();
+                let _ = thread.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().preview_ready(q(info)));
+            }
+        });
     }
 
     pub fn answer_password(mut self: Pin<&mut Self>, password: &QString, ok: bool) {
@@ -1901,5 +1925,62 @@ impl qobject::Backend {
     pub fn row_names(&self) -> QString {
         let v: Vec<&str> = self.rust().st.view.iter().filter(|r| !r.up).map(|r| r.n.as_str()).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+}
+
+/// Text / hex / image description of a file for the viewer and preview pane.
+/// Reads at most `limit` bytes.
+fn view_json(path: &Path, mode: &str, limit: u64) -> Value {
+    let lower = path.to_string_lossy().to_lowercase();
+    let is_image = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico"].iter().any(|e| lower.ends_with(e));
+    if (mode == "auto" || mode == "image") && is_image {
+        return json!({"kind": "image", "url": file_url(path)});
+    }
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut data = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        use std::io::Read;
+        let _ = f.take(limit).read_to_end(&mut data);
+    }
+    let head = &data[..data.len().min(8192)];
+    let binary = head.contains(&0) || (std::str::from_utf8(head).is_err() && String::from_utf8_lossy(head).matches('\u{FFFD}').count() > 32);
+    if mode == "hex" || (mode == "auto" && binary) {
+        let mut s = String::new();
+        for (i, chunk) in data.chunks(16).take(65536 / 16 * 4).enumerate() {
+            s.push_str(&format!("{:08X}  ", i * 16));
+            for j in 0..16 {
+                match chunk.get(j) {
+                    Some(b) => s.push_str(&format!("{b:02X} ")),
+                    None => s.push_str("   "),
+                }
+                if j == 7 {
+                    s.push(' ');
+                }
+            }
+            s.push(' ');
+            for &b in chunk {
+                s.push(if (0x20..0x7f).contains(&b) { b as char } else { '.' });
+            }
+            s.push('\n');
+        }
+        return json!({"kind": "hex", "text": s, "size": util::group(size), "truncated": size > 262144});
+    }
+    json!({"kind": "text", "text": String::from_utf8_lossy(&data), "size": util::group(size), "truncated": size > data.len() as u64})
+}
+
+/// Preview-pane flavour of `view_json`: small text excerpt, images by URL, binaries as info.
+fn preview_of(path: &Path) -> Value {
+    let mut v = view_json(path, "auto", 64 * 1024);
+    if v["kind"] == "hex" {
+        v = json!({"kind": "info", "note": "Binary file"});
+    }
+    v
+}
+
+fn merge_json(base: &mut Value, extra: Value) {
+    if let (Some(b), Value::Object(e)) = (base.as_object_mut(), extra) {
+        for (k, v) in e {
+            b.insert(k, v);
+        }
     }
 }
