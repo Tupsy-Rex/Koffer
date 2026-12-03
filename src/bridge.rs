@@ -130,6 +130,12 @@ pub mod qobject {
         #[qinvokable]
         fn request_preview(self: Pin<&mut Backend>, name: &QString);
         #[qinvokable]
+        fn start_checksums(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
+        fn start_verify(self: Pin<&mut Backend>, manifest: &QString);
+        #[qinvokable]
+        fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
+        #[qinvokable]
         fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
         #[qinvokable]
         fn wallet_ok(self: &Backend) -> bool;
@@ -213,6 +219,7 @@ pub mod qobject {
 }
 
 use crate::core::entry::{self, Index};
+use crate::core::hashing;
 use crate::core::job::{Choice, Conflict, Ctx, OpError};
 use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
 use crate::core::util;
@@ -1708,6 +1715,76 @@ impl qobject::Backend {
 
     pub fn read_view(&self, path: &QString, mode: &QString) -> QString {
         q(view_json(Path::new(&path.to_string()), &mode.to_string(), 4 * 1024 * 1024).to_string())
+    }
+
+    /// CRC32 / SHA-256 / BLAKE3 for the selection (files in folders are expanded). Inside an archive
+    /// the entries are extracted to a temp folder first. Result: job "checksums" with {base, rows}.
+    pub fn start_checksums(mut self: Pin<&mut Self>, names: &QString) {
+        let names = names_of(names);
+        if names.is_empty() {
+            self.as_mut().error(q("Select the files to calculate checksums for."));
+            return;
+        }
+        if let Some(lv) = self.top() {
+            let mut arc = lv.arc.clone();
+            let dir = lv.dir.clone();
+            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            let base = lv.arc.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            self.spawn_job("checksums", "Calculating checksums".into(), format!("Checksums in {}", arc.name()), move |ctx| {
+                let tmp = match ops::extract_temp(ctx, &mut arc, &sel) {
+                    Ok(t) => t,
+                    Err(e) => return fail(e),
+                };
+                let root = if dir.is_empty() { tmp.clone() } else { tmp.join(&dir) };
+                let rel: Vec<String> = sel.iter().map(|p| if dir.is_empty() { p.clone() } else { p[dir.len() + 1..].to_string() }).collect();
+                let r = hashing::hash_tree(ctx, &root, &rel);
+                let _ = std::fs::remove_dir_all(&tmp);
+                match r {
+                    Ok(rows) => Outcome { ok: true, data: json!({"base": base, "rows": rows}).to_string(), password: arc.password, ..Default::default() },
+                    Err(e) => fail(e),
+                }
+            });
+            return;
+        }
+        let base = self.rust().st.fs_dir.clone();
+        self.spawn_job("checksums", "Calculating checksums".into(), "Calculating checksums".into(), move |ctx| match hashing::hash_tree(ctx, &base, &names) {
+            Ok(rows) => Outcome { ok: true, data: json!({"base": base.to_string_lossy(), "rows": rows}).to_string(), ..Default::default() },
+            Err(e) => fail(e),
+        });
+    }
+
+    /// Verifies a sha256sum/b3sum manifest. Result: job "verify" with [{name, status}].
+    pub fn start_verify(self: Pin<&mut Self>, manifest: &QString) {
+        let p = expand(&manifest.to_string());
+        let name = util::file_name_of(&p);
+        self.spawn_job("verify", "Verifying checksums".into(), format!("Verifying {name}"), move |ctx| match hashing::verify(ctx, &p) {
+            Ok(rows) => {
+                let bad = rows.iter().filter(|c| c.status != "ok").count();
+                let message = if bad == 0 { format!("All {} files match.", rows.len()) } else { format!("{bad} of {} files do not match or are missing.", rows.len()) };
+                Outcome { ok: bad == 0, message, data: json!(rows).to_string(), ..Default::default() }
+            }
+            Err(e) => fail(e),
+        });
+    }
+
+    /// Writes rows from a checksums result as a sha256sum ("sha256") or b3sum ("blake3") manifest.
+    pub fn save_manifest(mut self: Pin<&mut Self>, rows: &QString, path: &QString, algo: &QString) -> bool {
+        let rows: Vec<hashing::Sums> = serde_json::from_str(&rows.to_string()).unwrap_or_default();
+        let algo = if algo.to_string() == "blake3" { hashing::Algo::Blake3 } else { hashing::Algo::Sha256 };
+        let text = hashing::manifest(&rows, algo);
+        let p = expand(&path.to_string());
+        match std::fs::write(&p, text) {
+            Ok(()) => {
+                if self.top().is_none() {
+                    self.as_mut().rebuild();
+                }
+                true
+            }
+            Err(e) => {
+                self.as_mut().error(q(format!("Cannot write {}: {e}", p.display())));
+                false
+            }
+        }
     }
 
     /// Preview of the named row for the preview pane, answered through `previewReady`.

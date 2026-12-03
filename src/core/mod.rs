@@ -1,4 +1,5 @@
 pub mod entry;
+pub mod hashing;
 pub mod job;
 pub mod ops;
 pub mod sevenzip;

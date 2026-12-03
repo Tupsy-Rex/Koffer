@@ -19,6 +19,7 @@ fn main() {
         "qml/MessagesDialog.qml",
         "qml/FavoritesDialog.qml",
         "qml/TextPrompt.qml",
+        "qml/ChecksumDialog.qml",
     ];
     for f in qml {
         println!("cargo:rerun-if-changed={f}");

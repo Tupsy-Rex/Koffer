@@ -161,6 +161,15 @@ ApplicationWindow {
             if (ok) Qt.openUrlExternally(parseOr(data, {}).url)
         } else if (kind === "info") {
             if (ok) { infoDialog.show(parseOr(data, {})); return }
+        } else if (kind === "checksums") {
+            if (ok) { checksumDialog.show(parseOr(data, {})); return }
+        } else if (kind === "verify") {
+            if (message !== "cancelled") {
+                var checks = parseOr(data, [])
+                var lines = Array.isArray(checks) ? checks.map(function (c) { return (c.status === "ok" ? "OK        " : c.status === "missing" ? "MISSING   " : "MISMATCH  ") + c.name }) : []
+                messages.showList(ok ? qsTr("Checksums verified") : qsTr("Diagnostic messages"), message, lines, root.headless)
+                return
+            }
         } else if (kind === "find") {
             findDialog.setResults(parseOr(data, []))
             return
@@ -220,6 +229,8 @@ ApplicationWindow {
     Action { id: actQuit; text: qsTr("E&xit"); icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
     Action { id: actSettings; text: qsTr("&Settings..."); icon.name: "configure"; shortcut: "Ctrl+S"; onTriggered: settingsDialog.openSettings() }
     Action { id: actAddFav; text: qsTr("&Add to favorites..."); icon.name: "bookmark-new"; shortcut: "Ctrl+F"; onTriggered: favoritesDialog.addCurrent() }
+    Action { id: actChecksums; text: qsTr("Calculate &checksums"); icon.name: "document-edit-sign"; shortcut: "Alt+K"; onTriggered: backend.startChecksums(root.sel()) }
+    Action { id: actVerify; text: qsTr("&Verify checksum file..."); icon.name: "document-edit-verify"; onTriggered: verifyPicker.open() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
@@ -263,6 +274,9 @@ ApplicationWindow {
             MenuItem { action: actWizard }
             MenuItem { action: actFind; text: qsTr("Find files") }
             MenuItem { action: actRepair; text: qsTr("Repair archive") }
+            MenuSeparator {}
+            MenuItem { action: actChecksums }
+            MenuItem { action: actVerify }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
@@ -571,6 +585,12 @@ ApplicationWindow {
         onAccepted: backend.navigate(selectedFile.toString())
     }
     FileDialog {
+        id: verifyPicker
+        title: qsTr("Verify checksum file")
+        nameFilters: [qsTr("Checksum files") + " (*.sha256 *.b3 *.blake3 SHA256SUMS B3SUMS *SUMS)", qsTr("All files") + " (*)"]
+        onAccepted: backend.startVerify(selectedFile.toString())
+    }
+    FileDialog {
         id: addFilesPicker
         title: qsTr("Select files to add")
         fileMode: FileDialog.OpenFiles
@@ -599,6 +619,7 @@ ApplicationWindow {
     PasswordDialog { id: passwordDialog; transientParent: null; backendRef: backend }
     ReplaceDialog { id: replaceDialog; transientParent: null; backendRef: backend }
     InfoDialog { id: infoDialog; transientParent: root.ownerWindow; onRejected: root.finishHeadless() }
+    ChecksumDialog { id: checksumDialog; backendRef: backend }
     FindDialog { id: findDialog; transientParent: root.ownerWindow; backendRef: backend }
     ViewerWindow { id: viewer; backendRef: backend }
     WizardDialog {
@@ -860,6 +881,26 @@ ApplicationWindow {
                     if (!jobDone) return false
                     check(jobOk, "extract job succeeds " + jobMessage)
                     check(has(JSON.parse(backend.listDirs(dir + "/out")).dirs, "docs"), "extracted docs/ into out/")
+                    resetJob()
+                    backend.startChecksums('["docs"]')
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    var rows = checksumDialog.rows
+                    var readme = rows.filter(function (r) { return r.name === "docs/readme.txt" })[0]
+                    check(checksumDialog.visible && rows.length === 3, "checksums cover the 3 files in docs/")
+                    check(readme && readme.sha256 === "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03", "SHA-256 of readme.txt is correct")
+                    check(backend.saveManifest(JSON.stringify(rows), dir + "/SHA256SUMS", "sha256"), "manifest saved")
+                    checksumDialog.close()
+                    resetJob()
+                    backend.startVerify(dir + "/SHA256SUMS")
+                    return true
+                },
+                function () {
+                    if (!jobDone) return false
+                    check(jobOk && jobMessage === "All 3 files match.", "manifest verifies: " + jobMessage)
+                    messages.close()
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true
