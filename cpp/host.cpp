@@ -335,3 +335,8 @@ bool dnd_call_self(rust::Str dir)
     m.setArguments({QString::fromUtf8(dir.data(), qsizetype(dir.size()))});
     return bus.send(m);
 }
+
+rust::String format_size(uint64_t bytes)
+{
+    return rust::String(QLocale().formattedDataSize(qint64(bytes), 1).toStdString());
+}

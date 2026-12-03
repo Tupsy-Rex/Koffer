@@ -34,6 +34,7 @@ pub mod qobject {
         fn set_window_blur(enabled: bool);
         fn dnd_register(handler: fn(dir: &str)) -> String;
         fn dnd_call_self(dir: &str) -> bool;
+        fn format_size(bytes: u64) -> String;
     }
 
     #[auto_cxx_name]
@@ -678,13 +679,18 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", util::group(n as u64), if n == 1 { one } else { many })
 }
 
-fn summary(prefix: &str, dirs: usize, files: usize, bytes: u64) -> String {
-    match (dirs, files) {
-        (0, 0) => String::new(),
-        (d, 0) => format!("{prefix} {}", plural(d, "folder", "folders")),
-        (0, f) => format!("{prefix} {} in {}", plural(bytes as usize, "byte", "bytes"), plural(f, "file", "files")),
-        (d, f) => format!("{prefix} {} and {} in {}", plural(d, "folder", "folders"), plural(bytes as usize, "byte", "bytes"), plural(f, "file", "files")),
+/// Dolphin-style counts: "7 folders, 8 files (13,9 GiB)". The size is left out when it is unknown
+/// (folders on disk only).
+fn summary(dirs: usize, files: usize, bytes: u64, size_known: bool) -> String {
+    let mut parts = Vec::new();
+    if dirs > 0 {
+        parts.push(plural(dirs, "folder", "folders"));
     }
+    if files > 0 || dirs == 0 {
+        parts.push(plural(files, "file", "files"));
+    }
+    let counts = parts.join(", ");
+    if size_known || files > 0 { format!("{counts} ({})", qobject::format_size(bytes)) } else { counts }
 }
 
 fn mounted_volumes() -> Vec<String> {
@@ -802,7 +808,7 @@ impl qobject::Backend {
             location = if lv.dir.is_empty() { lv.display.clone() } else { format!("{}/{}", lv.display, lv.dir) };
             title = format!("{} - Koffer", lv.arc.name());
             total = {
-                let t = summary("Total", nd, nf, nb);
+                let t = summary(nd, nf, nb, true);
                 let parts = ops::volume_set(&lv.arc.path).len();
                 if parts > 1 { format!("{t}  ·  {parts} volumes") } else { t }
             };
@@ -852,7 +858,7 @@ impl qobject::Backend {
             location = dir.to_string_lossy().to_string();
             let dname = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
             title = format!("{dname} - Koffer");
-            total = summary("Total", nd, nf, nb);
+            total = summary(nd, nf, nb, false);
             comment = String::new();
             writable = false;
             has_pw = ops::default_password().is_some();
@@ -1561,12 +1567,17 @@ impl qobject::Backend {
                 }
             }
         }
-        let s = match (d, f) {
-            (d, 0) if self.top().is_none() => format!("Selected {}", plural(d, "folder", "folders")),
-            (0, f) => format!("Selected {}, {}", plural(f, "file", "files"), plural(b as usize, "byte", "bytes")),
-            (d, f) => format!("Selected {} and {}, {}", plural(d, "folder", "folders"), plural(f, "file", "files"), plural(b as usize, "byte", "bytes")),
-        };
-        q(s)
+        let size_known = self.top().is_some() || f > 0;
+        if names.len() == 1 {
+            // one item: its name, like Dolphin
+            let n = &names[0];
+            return q(if size_known { format!("{n} ({})", qobject::format_size(b)) } else { n.clone() });
+        }
+        let counts = summary(d, f, b, size_known);
+        q(match counts.split_once(" (") {
+            Some((c, size)) => format!("{c} selected ({size}"),
+            None => format!("{counts} selected"),
+        })
     }
 
     pub fn path_choices(&self) -> QString {

@@ -739,6 +739,9 @@ ApplicationWindow {
             spacing: 6
             ToolButton {
                 icon.name: backend.hasPassword ? "document-encrypt" : "document-decrypt"
+                icon.width: 16
+                icon.height: 16
+                padding: 2
                 icon.color: backend.hasPassword ? Kirigami.Theme.negativeTextColor : sys.text
                 display: AbstractButton.IconOnly
                 focusPolicy: Qt.NoFocus
@@ -751,10 +754,12 @@ ApplicationWindow {
                 implicitWidth: 16
                 implicitHeight: 16
             }
+            // one line, like Dolphin: the selection when there is one, otherwise the folder totals
             Label {
+                id: statusText
                 Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: table.selCount > 0 ? backend.selectionText(JSON.stringify(table.selectedNames())) : ""
+                elide: Text.ElideMiddle
+                text: table.selCount > 0 ? backend.selectionText(JSON.stringify(table.selectedNames())) : backend.totalText
             }
             ToolButton {
                 visible: root.jobCount > 1
@@ -762,12 +767,6 @@ ApplicationWindow {
                 icon.name: "view-process-system"
                 focusPolicy: Qt.NoFocus
                 onClicked: jobsWindow.open()
-            }
-            Rectangle { width: 1; Layout.fillHeight: true; Layout.margins: 4; color: sys.mid }
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: backend.totalText
             }
         }
     }
@@ -1151,7 +1150,8 @@ ApplicationWindow {
                     check(table.selCount === 0, "invert selection clears it")
                     table.setCurrent(table.indexOfName("docs"), 0)
                     check(JSON.stringify(table.targetNames()) === '["docs"]', "clicking a row selects exactly it")
-                    check(backend.selectionText(JSON.stringify(table.selectedNames())).indexOf("Selected 1 folder") === 0, "status bar selection text")
+                    check(backend.selectionText(JSON.stringify(table.selectedNames())) === "docs", "status bar shows the selected item's name: " + backend.selectionText(JSON.stringify(table.selectedNames())))
+                    check(/^\d+ folders?, \d+ files \(.+\)$/.test(backend.totalText), "status bar totals read like Dolphin: " + backend.totalText)
                     return true
                 },
                 function () {

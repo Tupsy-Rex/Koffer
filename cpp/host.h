@@ -35,3 +35,5 @@ rust::String dnd_register(rust::Fn<void(rust::Str)> handler);
 // Self-test helper: calls extractSelectedFilesTo(dir) on our own object over the session bus,
 // exactly as KIO would. Asynchronous; returns false if the call could not be sent.
 bool dnd_call_self(rust::Str dir);
+// "13,9 GiB": a size in the user's locale, the way Dolphin shows it.
+rust::String format_size(uint64_t bytes);
