@@ -144,6 +144,8 @@ pub mod qobject {
         #[qinvokable]
         fn comment_supported(self: &Backend) -> bool;
         #[qinvokable]
+        fn start_join(self: Pin<&mut Backend>, names: &QString);
+        #[qinvokable]
         fn start_set_comment(self: Pin<&mut Backend>, text: &QString);
         #[qinvokable]
         fn save_manifest(self: Pin<&mut Backend>, rows: &QString, path: &QString, algo: &QString) -> bool;
@@ -576,7 +578,11 @@ impl qobject::Backend {
             }
             location = if lv.dir.is_empty() { lv.display.clone() } else { format!("{}/{}", lv.display, lv.dir) };
             title = format!("{} - QRAR", lv.arc.name());
-            total = summary("Total", nd, nf, nb);
+            total = {
+                let t = summary("Total", nd, nf, nb);
+                let parts = ops::volume_set(&lv.arc.path).len();
+                if parts > 1 { format!("{t}  ·  {parts} volumes") } else { t }
+            };
             comment = lv.arc.props.comment.clone();
             writable = ops::writer_for(&lv.arc.path) != ops::Tool::None;
             has_pw = lv.arc.password.is_some();
@@ -929,6 +935,10 @@ impl qobject::Backend {
 
     /// Opens `path` as an archive in the background. `nested` pushes it on the stack.
     fn open_archive(self: Pin<&mut Self>, path: PathBuf, display: String, dir: String, nested: bool, select: Vec<String>) {
+        // any part of a volume set opens from its first part
+        let first = ops::first_volume(&path);
+        let display = if first != path && !nested { first.to_string_lossy().to_string() } else { display };
+        let path = first;
         let name = util::file_name_of(&path);
         self.spawn_job("open", "Opening archive".into(), format!("Reading {name}"), move |ctx| match ops::open(ctx, &path) {
             Ok(a) => {
@@ -1594,7 +1604,8 @@ impl qobject::Backend {
                 "ratio": ratio, "solid": a.props.solid, "multivolume": a.props.multivolume, "volumes": a.props.volumes,
                 "headersEncrypted": a.props.headers_encrypted, "encryptedFiles": a.index.any_encrypted(),
                 "locked": a.props.locked, "recovery": a.props.recovery, "comment": a.props.comment,
-                "writable": ops::writer_for(&a.path) != ops::Tool::None
+                "writable": ops::writer_for(&a.path) != ops::Tool::None,
+                "parts": ops::volume_set(&a.path).len()
             })
         };
         if let Some(lv) = self.top() {
@@ -1919,6 +1930,23 @@ impl qobject::Backend {
                 return fail(e);
             }
             Self::reload_outcome(ctx, &path, pw, String::new())
+        });
+    }
+
+    /// Joins the selected split archive (any part of name.001, name.002, ...) into one file. Job "join".
+    pub fn start_join(mut self: Pin<&mut Self>, names: &QString) {
+        let target = match self.top() {
+            Some(lv) if !lv.arc.path.starts_with(util::temp_root()) => Some(lv.arc.path.clone()),
+            Some(_) => None,
+            None => names_of(names).first().map(|n| self.resolve_fs(n)),
+        };
+        let Some(path) = target else {
+            self.as_mut().error(q("Select a part of a split archive (name.001, name.002, ...)."));
+            return;
+        };
+        self.spawn_job("join", "Joining volumes".into(), format!("Joining {}", util::file_name_of(&ops::first_volume(&path))), move |ctx| match ops::join_volumes(ctx, &path) {
+            Ok(out) => Outcome { ok: true, refresh: true, message: format!("Joined into {}.", util::file_name_of(&out)), data: json!({"created": [out.to_string_lossy()]}).to_string(), ..Default::default() },
+            Err(e) => fail(e),
         });
     }
 

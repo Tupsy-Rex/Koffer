@@ -64,7 +64,7 @@ DialogWindow {
             Label { text: qsTr("Solid") }
             Label { text: dlg.info.solid ? "Yes" : "No" }
             Label { text: qsTr("Volumes") }
-            Label { text: dlg.info.multivolume ? (dlg.info.volumes > 0 ? dlg.info.volumes : "Yes") : "No" }
+            Label { text: dlg.info.parts > 1 ? qsTr("%1 parts").arg(dlg.info.parts) : (dlg.info.multivolume ? qsTr("Yes") : qsTr("No")) }
             Label { text: qsTr("Password protected") }
             Label { text: dlg.info.headersEncrypted ? "Yes, file names encrypted" : (dlg.info.encryptedFiles ? "Yes" : "No") }
             Label { text: qsTr("Recovery record") }

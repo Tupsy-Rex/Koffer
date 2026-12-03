@@ -915,6 +915,102 @@ pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
     }
 }
 
+// ---------- volume sets ----------
+
+/// Splits "name.7z.003" into ("name.7z.", 3, 3) and "name.part03.rar" into ("name.part", 3, 2) +
+/// suffix ".rar". Returns (prefix, number, width, suffix).
+fn volume_parts_of(name: &str) -> Option<(String, u32, usize, String)> {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".rar") {
+        let stem = &name[..name.len() - 4];
+        let pos = stem.to_lowercase().rfind(".part")?;
+        let digits = &stem[pos + 5..];
+        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+            return Some((stem[..pos + 5].to_string(), digits.parse().ok()?, digits.len(), name[name.len() - 4..].to_string()));
+        }
+        return None;
+    }
+    let dot = name.rfind('.')?;
+    let digits = &name[dot + 1..];
+    if digits.len() >= 3 && digits.chars().all(|c| c.is_ascii_digit()) && dot > 0 {
+        return Some((name[..dot + 1].to_string(), digits.parse().ok()?, digits.len(), String::new()));
+    }
+    None
+}
+
+/// For any part of a volume set, the first part (if it exists); otherwise `path` itself.
+pub fn first_volume(path: &Path) -> PathBuf {
+    let name = util::file_name_of(path);
+    if let Some((prefix, n, width, suffix)) = volume_parts_of(&name) {
+        if n > 1 {
+            let first = path.with_file_name(format!("{prefix}{:0width$}{suffix}", 1));
+            if first.exists() {
+                return first;
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+/// All existing parts of the set `path` belongs to, in order (just `path` for a single file).
+pub fn volume_set(path: &Path) -> Vec<PathBuf> {
+    let first = first_volume(path);
+    let name = util::file_name_of(&first);
+    let Some((prefix, _, width, suffix)) = volume_parts_of(&name) else { return vec![first] };
+    let mut out = Vec::new();
+    for n in 1.. {
+        let p = first.with_file_name(format!("{prefix}{n:0width$}{suffix}"));
+        if !p.exists() {
+            break;
+        }
+        out.push(p);
+    }
+    if out.is_empty() {
+        vec![first]
+    } else {
+        out
+    }
+}
+
+/// Joins a raw split set (name.ext.001, .002, ...) into "name.ext" next to it (made unique).
+pub fn join_volumes(ctx: &Ctx, path: &Path) -> OpResult<PathBuf> {
+    use std::io::Write;
+    let parts = volume_set(path);
+    let first = util::file_name_of(&parts[0]);
+    match volume_parts_of(&first) {
+        Some((_, _, _, suffix)) if suffix.is_empty() && parts.len() > 1 => {}
+        Some(_) if parts.len() > 1 => return Err(OpError::Failed("RAR volumes cannot be joined into one file, but QRAR opens and extracts them directly.".into())),
+        _ => return Err(OpError::Failed("This is not part of a split archive (name.001, name.002, ...).".into())),
+    }
+    let out = util::unique_path(&parts[0].with_file_name(&first[..first.len() - 4]));
+    let total: u64 = parts.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+    let mut done = 0u64;
+    let result = (|| -> OpResult<()> {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&out)?);
+        let mut buf = vec![0u8; 1 << 20];
+        for p in &parts {
+            let mut f = std::fs::File::open(p)?;
+            loop {
+                ctx.checkpoint()?;
+                let n = std::io::Read::read(&mut f, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                w.write_all(&buf[..n])?;
+                done += n as u64;
+                ctx.progress((done * 100 / total.max(1)) as u32, &util::file_name_of(p));
+            }
+        }
+        w.flush()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
+    }
+    Ok(out)
+}
+
 fn not_modifiable(arc: &Opened) -> OpError {
     let why = if format_id_for(&arc.path) == Some("rar") {
         "RAR archives can only be modified when the 'rar' command line tool is installed."

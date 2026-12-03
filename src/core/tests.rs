@@ -170,8 +170,12 @@ fn par2_protect_and_repair() {
         return;
     }
     let d = fixture();
-    fs::write(d.join("src/big.bin"), (0..200_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>()).unwrap();
+    // incompressible, so the archive really is ~200 KB and 1 KB of damage stays within 10% redundancy
+    let mut x: u32 = 2463534242;
+    let data: Vec<u8> = (0..200_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+    fs::write(d.join("src/big.bin"), data).unwrap();
     let arc = add(&d, "p.zip", "zip", &["big.bin", "a.txt"], "", "");
+    assert!(fs::metadata(&arc).unwrap().len() > 150_000, "archive should not have compressed the noise away");
     let ctx = Ctx::silent(Choice::Yes);
     let index = ops::protect(&ctx, &arc, 10).unwrap();
     assert!(index.exists());
@@ -243,5 +247,33 @@ fn zip_comment_set_and_clear() {
     let seven = add(&d, "cm.7z", "7z", &["a.txt"], "", "");
     assert!(!ops::comment_supported(&seven));
     assert!(ops::set_comment(&ctx, &seven, "x").is_err());
+}
+
+#[test]
+fn volume_sets_open_from_any_part_and_join() {
+    let d = fixture();
+    // incompressible data so 7-Zip really splits it
+    let mut x: u32 = 12345;
+    let data: Vec<u8> = (0..300_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+    fs::write(d.join("src/noise.bin"), &data).unwrap();
+    let ctx = Ctx::silent(Choice::Yes);
+    ops::add(&ctx, &AddSpec { archive: d.join("v.7z").to_string_lossy().into(), format: "7z".into(), level: 0, base_dir: d.join("src").to_string_lossy().into(), items: vec!["noise.bin".into()], volume: "100000".into(), ..Default::default() }).unwrap();
+    let set = ops::volume_set(&d.join("v.7z.002"));
+    assert!(set.len() >= 3, "{set:?}");
+    assert_eq!(ops::first_volume(&d.join("v.7z.003")), d.join("v.7z.001"));
+    let o = ops::open(&ctx, &ops::first_volume(&d.join("v.7z.002"))).unwrap();
+    assert_eq!(o.index.get("noise.bin").unwrap().size, 300_000);
+    let joined = ops::join_volumes(&ctx, &d.join("v.7z.002")).unwrap();
+    assert_eq!(joined, d.join("v.7z"));
+    let mut j = ops::open(&ctx, &joined).unwrap();
+    assert!(ops::test(&ctx, &mut j, &[]).unwrap(), "joined archive is valid");
+    // RAR-style names
+    for n in ["r.part01.rar", "r.part02.rar", "r.part03.rar"] {
+        fs::write(d.join(n), "").unwrap();
+    }
+    assert_eq!(ops::first_volume(&d.join("r.part03.rar")), d.join("r.part01.rar"));
+    assert_eq!(ops::volume_set(&d.join("r.part02.rar")).len(), 3);
+    assert!(ops::join_volumes(&ctx, &d.join("r.part02.rar")).is_err());
+    assert_eq!(ops::first_volume(&d.join("plain.zip")), d.join("plain.zip"));
 }
 

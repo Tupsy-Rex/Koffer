@@ -177,6 +177,11 @@ ApplicationWindow {
             if (ok) { infoDialog.show(parseOr(data, {})); return }
         } else if (kind === "protect") {
             if (ok) { messages.showText(qsTr("Recovery files"), message, root.headless); return }
+        } else if (kind === "join") {
+            if (ok) {
+                var jd = parseOr(data, {})
+                if (jd.created && jd.created.length) table.focusNames(jd.created.map(function (p) { return p.substring(p.lastIndexOf("/") + 1) }))
+            }
         } else if (kind === "convert") {
             if (ok) {
                 var cd = parseOr(data, {})
@@ -276,6 +281,7 @@ ApplicationWindow {
             else commentDialog.edit(backend.comment)
         }
     }
+    Action { id: actJoin; text: qsTr("&Join volumes..."); icon.name: "merge"; onTriggered: backend.startJoin(root.sel()) }
     Action { id: actConvert; text: qsTr("Con&vert archives..."); icon.name: "document-export"; shortcut: "Alt+Q"; onTriggered: root.doConvert() }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
     Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
@@ -330,6 +336,7 @@ ApplicationWindow {
             MenuItem { action: actCompareArchive }
             MenuSeparator {}
             MenuItem { action: actConvert }
+            MenuItem { action: actJoin }
             MenuSeparator {}
             MenuItem { action: actBenchmark }
         }
@@ -1053,6 +1060,32 @@ ApplicationWindow {
                 },
                 function () {
                     if (backend.inArchive) return false
+                    resetJob()
+                    backend.startAdd(JSON.stringify({ archive: dir + "/split.7z", format: "7z", level: 0, baseDir: dir, items: ["docs"], prefix: "", volume: "1500" }))
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && has(names(), "split.7z.001") && has(names(), "split.7z.002"), "Add with a volume size creates split.7z.001, .002, ...")
+                    backend.navigate(dir + "/split.7z.002")
+                    return true
+                },
+                function () {
+                    if (!backend.inArchive || backend.busy) return false
+                    check(backend.location.endsWith("split.7z.001") && table.indexOfName("docs") >= 0, "opening part 2 opens the set from part 1")
+                    check(backend.totalText.indexOf("volumes") > 0, "status bar shows the number of volumes: " + backend.totalText)
+                    backend.goUp()
+                    return true
+                },
+                function () {
+                    if (backend.inArchive) return false
+                    resetJob()
+                    backend.startJoin('["split.7z.002"]')
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && has(names(), "split.7z"), "Join volumes writes split.7z: " + jobMessage)
                     resetJob()
                     backend.startAdd(JSON.stringify({ archive: dir + "/new.tar.zst", format: "tar.zst", level: 3, baseDir: dir, items: ["docs"], prefix: "" }))
                     return true
