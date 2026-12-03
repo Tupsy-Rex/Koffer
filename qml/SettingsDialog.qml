@@ -22,6 +22,8 @@ DialogWindow {
         openAfter.checked = !!s.openAfterExtract
         confirmDel.checked = s.confirmDelete !== false
         notify.checked = s.notifications !== false
+        tray.checked = s.trayProgress !== false
+        wallet.checked = !!s.kwallet
         hidden.checked = !!s.showHidden
         flat.checked = !!s.flatView
         tabs.currentIndex = 0
@@ -57,6 +59,8 @@ DialogWindow {
             CheckBox { id: flat; text: qsTr("&Flat folders view inside archives") }
             CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
             CheckBox { id: notify; text: qsTr("Show desktop &notifications when long operations finish") }
+            CheckBox { id: tray; text: qsTr("Show progress of long operations in the system &tray") }
+            CheckBox { id: wallet; text: qsTr("Fill in archive passwords saved in &KWallet") }
             Item { Layout.fillHeight: true }
         }
     }
@@ -69,7 +73,7 @@ DialogWindow {
                 dlg.backendRef.saveSettings(JSON.stringify({
                     defaultFormat: dlg.formats[fmt.currentIndex] ? dlg.formats[fmt.currentIndex].id : "7z",
                     defaultLevel: level.currentIndex, extractToSubfolder: sub.checked, openAfterExtract: openAfter.checked,
-                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked
+                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked
                 }))
                 dlg.accept()
             }

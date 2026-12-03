@@ -13,7 +13,9 @@ DialogWindow {
     title: qsTr("Enter password")
     width: 420
 
+    property bool walletOk: false
     function ask(a, w) {
+        walletOk = backendRef.walletOk()
         archive = a
         wrong = w
         answered = false
@@ -25,9 +27,9 @@ DialogWindow {
         answered = true
         dlg.accept()
         if (useForAll.checked) backendRef.setDefaultPassword(pw.text)
-        backendRef.answerPassword(pw.text, true)
+        backendRef.answerPassword(pw.text, true, walletOk && remember.checked, dlg.archive)
     }
-    onRejected: if (!answered) backendRef.answerPassword("", false)
+    onRejected: if (!answered) backendRef.answerPassword("", false, false, "")
 
     RowLayout {
         spacing: 12
@@ -44,6 +46,7 @@ DialogWindow {
             TextField { id: pw; Layout.fillWidth: true; echoMode: show.checked ? TextInput.Normal : TextInput.Password; onAccepted: dlg.submit() }
             CheckBox { id: show; text: qsTr("&Show password") }
             CheckBox { id: useForAll; text: qsTr("&Use for all archives") }
+            CheckBox { id: remember; visible: dlg.walletOk; text: qsTr("&Remember in KWallet for this archive") }
         }
     }
 

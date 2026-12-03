@@ -4,6 +4,7 @@
 #include <QClipboard>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QDBusReply>
 #include <QVariantMap>
 #include <QMimeData>
@@ -132,4 +133,106 @@ bool notify(rust::Str summary, rust::Str body, rust::Str icon, rust::Str url)
     msg << QStringLiteral("QRAR") << uint(0) << qs(icon) << qs(summary) << qs(body) << QStringList() << hints << int(-1);
     QDBusReply<uint> reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
     return reply.isValid();
+}
+
+static QDBusMessage jobCall(rust::Str path, const char *method)
+{
+    return QDBusMessage::createMethodCall(QStringLiteral("org.kde.kuiserver"), qs(path), QStringLiteral("org.kde.JobViewV2"),
+                                          QString::fromLatin1(method));
+}
+
+rust::String jobview_start(rust::Str title, rust::Str icon)
+{
+    QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kuiserver"), QStringLiteral("/JobViewServer"),
+                                                    QStringLiteral("org.kde.JobViewServer"), QStringLiteral("requestView"));
+    m << QStringLiteral("QRAR") << qs(icon) << int(0); // capabilities 0: cancel/pause stay in QRAR's window
+    QDBusReply<QDBusObjectPath> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 1500);
+    if (!r.isValid())
+        return rust::String();
+    const QByteArray path = r.value().path().toUtf8();
+    rust::Str p(path.constData(), size_t(path.size()));
+    QDBusMessage info = jobCall(p, "setInfoMessage");
+    info << qs(title);
+    QDBusConnection::sessionBus().send(info);
+    return rust::String(path.constData(), size_t(path.size()));
+}
+
+void jobview_update(rust::Str path, uint32_t percent, rust::Str file)
+{
+    QDBusMessage pct = jobCall(path, "setPercent");
+    pct << uint(percent);
+    QDBusConnection::sessionBus().send(pct);
+    if (file.size() > 0) {
+        QDBusMessage f = jobCall(path, "setDescriptionField");
+        f << uint(0) << QStringLiteral("File") << qs(file);
+        QDBusConnection::sessionBus().send(f);
+    }
+}
+
+void jobview_suspend(rust::Str path, bool suspended)
+{
+    QDBusMessage m = jobCall(path, "setSuspended");
+    m << suspended;
+    QDBusConnection::sessionBus().send(m);
+}
+
+void jobview_finish(rust::Str path, rust::Str error)
+{
+    QDBusMessage m = jobCall(path, "terminate");
+    m << qs(error);
+    QDBusConnection::sessionBus().send(m);
+}
+
+static QDBusMessage walletCall(const char *method)
+{
+    return QDBusMessage::createMethodCall(QStringLiteral("org.kde.kwalletd6"), QStringLiteral("/modules/kwalletd6"),
+                                          QStringLiteral("org.kde.KWallet"), QString::fromLatin1(method));
+}
+static const QString kWalletFolder = QStringLiteral("QRAR Archives");
+static const QString kAppId = QStringLiteral("QRAR");
+
+bool wallet_available()
+{
+    QDBusReply<bool> r = QDBusConnection::sessionBus().call(walletCall("isEnabled"), QDBus::Block, 1500);
+    return r.isValid() && r.value();
+}
+
+// Opens the local wallet; KWallet may ask the user to unlock it or allow QRAR. Returns -1 on failure.
+static int walletHandle()
+{
+    if (!wallet_available())
+        return -1;
+    QDBusReply<QString> w = QDBusConnection::sessionBus().call(walletCall("localWallet"), QDBus::Block, 1500);
+    if (!w.isValid())
+        return -1;
+    QDBusMessage o = walletCall("open");
+    o << w.value() << qlonglong(0) << kAppId;
+    QDBusReply<int> h = QDBusConnection::sessionBus().call(o, QDBus::Block, 120000);
+    return h.isValid() ? h.value() : -1;
+}
+
+rust::String wallet_read(rust::Str key)
+{
+    const int h = walletHandle();
+    if (h < 0)
+        return rust::String();
+    QDBusMessage m = walletCall("readPassword");
+    m << h << kWalletFolder << qs(key) << kAppId;
+    QDBusReply<QString> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 5000);
+    const QByteArray v = r.isValid() ? r.value().toUtf8() : QByteArray();
+    return rust::String(v.constData(), size_t(v.size()));
+}
+
+bool wallet_write(rust::Str key, rust::Str value)
+{
+    const int h = walletHandle();
+    if (h < 0)
+        return false;
+    QDBusMessage f = walletCall("createFolder");
+    f << h << kWalletFolder << kAppId;
+    QDBusConnection::sessionBus().call(f, QDBus::Block, 5000);
+    QDBusMessage m = walletCall("writePassword");
+    m << h << kWalletFolder << qs(key) << qs(value) << kAppId;
+    QDBusReply<int> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 5000);
+    return r.isValid() && r.value() == 0;
 }

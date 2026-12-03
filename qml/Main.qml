@@ -760,7 +760,7 @@ ApplicationWindow {
 
         function start(d) {
             dir = d
-            backend.saveSettings(JSON.stringify({ notifications: false })) // throwaway config; never notify the desktop
+            backend.saveSettings(JSON.stringify({ notifications: false, trayProgress: false })) // throwaway config; never touch the desktop
             root.lastExtract = { openAfter: false, deleteArchive: 0 }
             steps = [
                 function () { backend.navigate(dir); return true },

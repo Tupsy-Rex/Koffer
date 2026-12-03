@@ -163,7 +163,6 @@ impl Opened {
 }
 
 pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
-    let name = util::file_name_of(path);
     match reader_for(path) {
         Tool::Tar => {
             let entries = tarfmt::list(path)?;
@@ -189,7 +188,7 @@ pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
                     Err(OpError::NeedPassword) => {
                         let wrong = pw.is_some();
                         asked = true;
-                        pw = Some(ctx.ask_password(&name, wrong).ok_or(OpError::Cancelled)?);
+                        pw = Some(ctx.ask_password(&path.to_string_lossy(), wrong).ok_or(OpError::Cancelled)?);
                     }
                     Err(e) => return Err(e),
                 }
@@ -209,14 +208,14 @@ fn run_with_password(
         arc.password = default_password();
     }
     if arc.password.is_none() && needs_pw_upfront {
-        arc.password = Some(ctx.ask_password(&arc.name(), false).ok_or(OpError::Cancelled)?);
+        arc.password = Some(ctx.ask_password(&arc.path.to_string_lossy(), false).ok_or(OpError::Cancelled)?);
     }
     loop {
         let (exe, args, cwd) = make(arc.password.as_deref());
         let r = sevenzip::run(ctx, &exe, &args, cwd.as_deref())?;
         if r.password_problem {
             let wrong = arc.password.is_some();
-            arc.password = Some(ctx.ask_password(&arc.name(), wrong).ok_or(OpError::Cancelled)?);
+            arc.password = Some(ctx.ask_password(&arc.path.to_string_lossy(), wrong).ok_or(OpError::Cancelled)?);
             continue;
         }
         return Ok(r);

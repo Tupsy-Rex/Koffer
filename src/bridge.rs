@@ -24,6 +24,13 @@ pub mod qobject {
         fn set_clipboard(text: &str, as_urls: bool);
         fn clipboard_paths() -> String;
         fn notify(summary: &str, body: &str, icon: &str, url: &str) -> bool;
+        fn jobview_start(title: &str, icon: &str) -> String;
+        fn jobview_update(path: &str, percent: u32, file: &str);
+        fn jobview_suspend(path: &str, suspended: bool);
+        fn jobview_finish(path: &str, error: &str);
+        fn wallet_available() -> bool;
+        fn wallet_read(key: &str) -> String;
+        fn wallet_write(key: &str, value: &str) -> bool;
     }
 
     #[auto_cxx_name]
@@ -123,7 +130,9 @@ pub mod qobject {
         #[qinvokable]
         fn request_preview(self: Pin<&mut Backend>, name: &QString);
         #[qinvokable]
-        fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool);
+        fn answer_password(self: Pin<&mut Backend>, password: &QString, ok: bool, remember: bool, archive: &QString);
+        #[qinvokable]
+        fn wallet_ok(self: &Backend) -> bool;
         #[qinvokable]
         fn answer_conflict(self: Pin<&mut Backend>, choice: &QString, new_name: &QString);
         #[qinvokable]
@@ -274,6 +283,10 @@ pub struct State {
     settings: Value,
     preview_gen: Arc<AtomicU64>,
     preview_dir: Option<PathBuf>,
+    job_kind: String,
+    job_started: Option<std::time::Instant>,
+    job_view: Option<String>,
+    remember: Option<(String, String)>,
 }
 
 pub struct BackendRust {
@@ -341,7 +354,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false
     });
     if !v.is_object() {
         v = json!({});
@@ -676,6 +689,8 @@ impl qobject::Backend {
             self.as_mut().error(q("Another operation is still running."));
             return;
         }
+        let use_wallet = self.rust().st.settings["kwallet"].as_bool().unwrap_or(false);
+        let wallet_tried = Mutex::new(std::collections::HashSet::<String>::new());
         let (tx, rx) = channel::<Answer>();
         let rx = Arc::new(Mutex::new(rx));
         let thread = self.qt_thread();
@@ -689,9 +704,17 @@ impl qobject::Backend {
                     if !file.is_empty() {
                         b.as_mut().set_job_file(q(&file));
                     }
+                    b.as_mut().tray_update(pct, &file);
                 });
             }),
             Box::new(move |archive, wrong| {
+                // a password saved in KWallet is tried once per archive before asking
+                if use_wallet && !Path::new(archive).starts_with(util::temp_root()) && wallet_tried.lock().map(|mut t| t.insert(archive.to_string())).unwrap_or(false) {
+                    let saved = qobject::wallet_read(archive);
+                    if !saved.is_empty() {
+                        return Some(saved);
+                    }
+                }
                 let archive = archive.to_string();
                 let _ = t2.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().password_needed(q(&archive), wrong));
                 match recv(&rx) {
@@ -720,6 +743,12 @@ impl qobject::Backend {
         self.as_mut().set_job_file(QString::default());
         self.as_mut().set_progress(0);
         self.as_mut().set_paused(false);
+        {
+            let st = self.as_mut().st();
+            st.job_kind = kind.to_string();
+            st.job_started = Some(std::time::Instant::now());
+            st.job_view = None;
+        }
         self.as_mut().set_busy(true);
         let kind = kind.to_string();
         std::thread::spawn(move || {
@@ -730,7 +759,47 @@ impl qobject::Backend {
         });
     }
 
+    /// Mirrors progress of long jobs into Plasma's system tray (after they have run for a second).
+    fn tray_update(mut self: Pin<&mut Self>, pct: u32, file: &str) {
+        const TRACKED: [&str; 7] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark"];
+        let st = &self.rust().st;
+        if !st.settings["trayProgress"].as_bool().unwrap_or(true) || !TRACKED.contains(&st.job_kind.as_str()) {
+            return;
+        }
+        if st.job_view.is_none() {
+            if st.job_started.map(|t| t.elapsed().as_millis() < 1000).unwrap_or(true) {
+                return;
+            }
+            let title = self.job_title().to_string();
+            let path = qobject::jobview_start(&title, "package-x-generic");
+            if path.is_empty() {
+                // no tracker: don't ask again for this job
+                self.as_mut().st().job_started = None;
+                return;
+            }
+            self.as_mut().st().job_view = Some(path);
+        }
+        if let Some(view) = &self.rust().st.job_view {
+            qobject::jobview_update(view, pct, file);
+        }
+    }
+
     fn finish_job(mut self: Pin<&mut Self>, kind: &str, out: Outcome, msgs: Vec<String>) {
+        if let Some((archive, pw)) = self.as_mut().st().remember.take() {
+            if out.ok {
+                if qobject::wallet_write(&archive, &pw) {
+                    let st = self.as_mut().st();
+                    st.settings["kwallet"] = json!(true);
+                    store_settings(&st.settings);
+                } else {
+                    self.as_mut().error(q("The password could not be saved in KWallet."));
+                }
+            }
+        }
+        if let Some(view) = self.as_mut().st().job_view.take() {
+            let err = if out.ok || out.message == "cancelled" { String::new() } else { out.message.clone() };
+            qobject::jobview_finish(&view, &err);
+        }
         {
             let st = self.as_mut().st();
             st.answer_tx = None;
@@ -1695,8 +1764,13 @@ impl qobject::Backend {
         });
     }
 
-    pub fn answer_password(mut self: Pin<&mut Self>, password: &QString, ok: bool) {
+    pub fn answer_password(mut self: Pin<&mut Self>, password: &QString, ok: bool, remember: bool, archive: &QString) {
         let pw = ok.then(|| password.to_string());
+        // saved to KWallet only after the job succeeds with this password
+        self.as_mut().st().remember = match (&pw, remember) {
+            (Some(p), true) => Some((archive.to_string(), p.clone())),
+            _ => None,
+        };
         if let Some(tx) = &self.as_mut().st().answer_tx {
             let _ = tx.send(Answer::Password(pw));
         }
@@ -1729,6 +1803,9 @@ impl qobject::Backend {
             p.store(paused, Ordering::Relaxed);
         }
         self.as_mut().set_paused(paused);
+        if let Some(view) = &self.rust().st.job_view {
+            qobject::jobview_suspend(view, paused);
+        }
     }
 
     pub fn set_background(mut self: Pin<&mut Self>, background: bool) {
@@ -1850,6 +1927,10 @@ impl qobject::Backend {
     pub fn paste_paths(&self) -> QString {
         let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn wallet_ok(&self) -> bool {
+        qobject::wallet_available()
     }
 
     pub fn is_archive_name(&self, name: &QString) -> bool {
