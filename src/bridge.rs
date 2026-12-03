@@ -1365,6 +1365,10 @@ impl qobject::Backend {
         // test hook: quit on our own after N ms, through the normal quit path (session is saved)
         if let Some(ms) = std::env::var("KOFFER_EXIT_AFTER_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
             req["exitAfterMs"] = json!(ms);
+            // with KOFFER_SCREENSHOT=file.png the window is saved there just before quitting
+            if let Ok(shot) = std::env::var("KOFFER_SCREENSHOT") {
+                req["screenshot"] = json!(shot);
+            }
         }
         // opt-in session restore: only for a plain launch, and only locations that still exist
         let s = &self.rust().st.settings;

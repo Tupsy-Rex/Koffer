@@ -460,7 +460,15 @@ ApplicationWindow {
                                  qsTr("Undo \"%1\"?\n\n%2 is put back exactly as it was before that change.").arg(root.undoInfo.label).arg(root.undoInfo.archive),
                                  function () { backend.startUndo() })
     }
-    Timer { id: exitTimer; interval: root.startup.exitAfterMs || 0; onTriggered: Qt.quit() }
+    Timer {
+        id: exitTimer
+        interval: root.startup.exitAfterMs || 0
+        onTriggered: {
+            var grabbing = root.startup.screenshot
+                && mainSplit.grabToImage(function (r) { r.saveToFile(root.startup.screenshot); Qt.quit() })
+            if (!grabbing) Qt.quit()
+        }
+    }
     Connections {
         target: Qt.application
         // remember open tabs for "restore session" (normal windowed use only)
@@ -596,6 +604,7 @@ ApplicationWindow {
     // ---------- file list (+ comment panel) ----------
 
     SplitView {
+        id: mainSplit
         anchors.fill: parent
         orientation: Qt.Horizontal
         FileTable {
@@ -732,39 +741,54 @@ ApplicationWindow {
         if (root.previewOn) refreshPreview()
     }
 
-    footer: ToolBar {
-        background.opacity: backend.translucent ? 0 : 1
+    // Status, like Dolphin: a small box in the bottom-left corner of the file list, as wide as its text.
+    Rectangle {
+        id: statusBox
+        parent: table
+        z: 10
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        width: statusRow.implicitWidth + 16
+        height: statusRow.implicitHeight + 12
+        color: Qt.rgba(sys.window.r, sys.window.g, sys.window.b, backend.translucent ? 0.85 : 1)
+        border.color: Qt.rgba(sys.text.r, sys.text.g, sys.text.b, 0.2)
+        radius: 3
+        // square off the corners that touch the window edges
+        Rectangle { anchors.left: parent.left; anchors.bottom: parent.bottom; width: parent.radius; height: parent.height; color: parent.color }
+        Rectangle { anchors.left: parent.left; anchors.bottom: parent.bottom; width: parent.width; height: parent.radius; color: parent.color }
         RowLayout {
-            anchors.fill: parent
-            spacing: 6
+            id: statusRow
+            anchors.centerIn: parent
+            spacing: 4
             ToolButton {
                 icon.name: backend.hasPassword ? "document-encrypt" : "document-decrypt"
                 icon.width: 16
                 icon.height: 16
-                padding: 2
                 icon.color: backend.hasPassword ? Kirigami.Theme.negativeTextColor : sys.text
+                padding: 0
+                implicitWidth: 18
+                implicitHeight: 18
                 display: AbstractButton.IconOnly
                 focusPolicy: Qt.NoFocus
+                flat: true
                 onClicked: defaultPassword.ask()
                 ToolTip.visible: hovered
                 ToolTip.text: backend.hasPassword ? "A password is set. Click to change it." : "Set default password (Ctrl+P)"
             }
-            Kirigami.Icon {
-                source: backend.inArchive ? (backend.writable ? "package-x-generic" : "object-locked") : "drive-harddisk"
-                implicitWidth: 16
-                implicitHeight: 16
-            }
-            // one line, like Dolphin: the selection when there is one, otherwise the folder totals
+            // the selection when there is one, otherwise the folder totals
             Label {
                 id: statusText
-                Layout.fillWidth: true
+                Layout.maximumWidth: table.width * 0.8
                 elide: Text.ElideMiddle
                 text: table.selCount > 0 ? backend.selectionText(JSON.stringify(table.selectedNames())) : backend.totalText
             }
             ToolButton {
                 visible: root.jobCount > 1
                 text: qsTr("%1 jobs").arg(root.jobCount)
-                icon.name: "view-process-system"
+                font.pointSize: statusText.font.pointSize
+                padding: 0
+                implicitHeight: 18
+                flat: true
                 focusPolicy: Qt.NoFocus
                 onClicked: jobsWindow.open()
             }
