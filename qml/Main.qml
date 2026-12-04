@@ -473,6 +473,11 @@ ApplicationWindow {
         id: exitTimer
         interval: root.startup.exitAfterMs || 0
         onTriggered: {
+            if (root.startup.scrollEnd === "key") table.setCurrent(table.count - 1, 0)
+            else if (root.startup.scrollEnd) { // as far down as the mouse wheel goes
+                var v = table.view()
+                v.contentY = v.originY + v.contentHeight + v.bottomMargin - v.height
+            }
             var grabbing = root.startup.screenshot
                 && mainSplit.grabToImage(function (r) { r.saveToFile(root.startup.screenshot); Qt.quit() })
             if (!grabbing) Qt.quit()
@@ -619,7 +624,7 @@ ApplicationWindow {
         FileTable {
             id: table
             SplitView.fillWidth: true
-            bottomInset: statusBox.height + 4
+            bottomInset: statusBox.height
             bgAlpha: backend.translucent ? 0.35 : 1
             model: backend
             count: backend.count

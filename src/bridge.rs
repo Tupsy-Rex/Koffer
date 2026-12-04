@@ -1596,6 +1596,11 @@ impl qobject::Backend {
                 req["screenshot"] = json!(shot);
             }
             // and KOFFER_EXPAND=a,b/c opens those folders in the Details view tree first
+            // KOFFER_SCROLL_END=1 scrolls the list to its end before the screenshot
+            // (KOFFER_SCROLL_END=key: by selecting the last row, like pressing End)
+            if let Ok(how) = std::env::var("KOFFER_SCROLL_END") {
+                req["scrollEnd"] = json!(how);
+            }
             if let Ok(exp) = std::env::var("KOFFER_EXPAND") {
                 req["expand"] = json!(exp.split(',').filter(|x| !x.is_empty()).collect::<Vec<_>>());
             }

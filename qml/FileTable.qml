@@ -23,7 +23,7 @@ FocusScope {
         for (var i = 0; i < columns.length; i++) w += widths[columns[i]]
         return w
     }
-    readonly property int rowHeight: Math.max(22, fontMetrics.height + 6)
+    readonly property int rowHeight: Math.max(22, fontMetrics.height + 5) // Dolphin: 22 px at the default font
     property var selected: ({})
     property int selCount: 0
     property int currentIndex: 0
@@ -131,7 +131,7 @@ FocusScope {
         if (count === 0) return
         i = Math.max(0, Math.min(count - 1, i))
         currentIndex = i
-        view().positionViewAtIndex(i, ListView.Contain)
+        reveal(i)
         if (mods & Qt.ShiftModifier) {
             selectRange(anchorIndex, i)
         } else if (!(mods & Qt.ControlModifier)) {
@@ -139,6 +139,15 @@ FocusScope {
             if (upAt(i)) clearSelection()
             else setSelection([nameAt(i)])
         }
+    }
+    // Scrolls row i into view, above the status box that lies over the list's bottom edge.
+    function reveal(i) {
+        var v = view()
+        v.positionViewAtIndex(i, ListView.Contain)
+        var it = v.itemAtIndex(i)
+        if (!it) return
+        var over = it.y + it.height - v.contentY - (v.height - bottomInset)
+        if (over > 0) v.contentY += over
     }
     function currentName() { return currentIndex < count ? nameAt(currentIndex) : "" }
     // Names to act on: the selection, or the focused item if nothing is selected.
