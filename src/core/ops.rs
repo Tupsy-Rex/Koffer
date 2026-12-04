@@ -5,6 +5,7 @@ use super::entry::{is_under, normalize, Index, Props};
 use super::job::{Choice, Conflict, Ctx, OpError, OpResult};
 use super::sevenzip::{self, common_args, pw_arg, Run};
 use super::tarfmt::{self, Comp};
+use super::freearc;
 use super::util;
 use super::zipfmt;
 use serde::{Deserialize, Serialize};
@@ -165,6 +166,10 @@ impl Opened {
 }
 
 pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
+    if freearc::is_freearc(path) {
+        let (entries, props) = freearc::list(path)?;
+        return Ok(Opened { path: path.to_path_buf(), index: Index::new(entries), props, password: None });
+    }
     // plain ZIPs are listed by the built-in reader; anything odd goes to 7-Zip below
     if zipfmt::handles(path) {
         if let Ok((entries, props)) = zipfmt::list(path) {
@@ -239,6 +244,10 @@ fn write_list(lines: &[String]) -> OpResult<PathBuf> {
 /// Extracts `sel` (archive paths, empty = all) with full paths into `dest` (overwriting).
 pub fn extract_raw(ctx: &Ctx, arc: &mut Opened, sel: &[String], dest: &Path) -> OpResult<Vec<String>> {
     std::fs::create_dir_all(dest)?;
+    if freearc::is_freearc(&arc.path) {
+        freearc::extract(ctx, &arc.path, dest, sel)?;
+        return Ok(ctx.messages());
+    }
     if zipfmt::handles(&arc.path) {
         match zipfmt::extract(ctx, &arc.path, dest, sel) {
             Ok(()) => return Ok(ctx.messages()),
@@ -550,6 +559,9 @@ pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<Pat
 /// Tests archive integrity of `sel` (archive paths; empty = everything).
 /// Problems are reported through `ctx.msg`; returns Ok(true) when clean.
 pub fn test(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<bool> {
+    if freearc::is_freearc(&arc.path) {
+        return freearc::test(ctx, &arc.path, sel);
+    }
     if zipfmt::handles(&arc.path) {
         match zipfmt::test(ctx, &arc.path, sel) {
             Ok(clean) => return Ok(clean),

@@ -37,6 +37,12 @@ asks before continuing; answering **No** writes nothing at all. It also checks f
 
 In Dolphin, right-click an archive and use the **Koffer** submenu.
 
+**Game repacks (FreeArc).** The `.bin` parts of repacks such as FitGirl's are FreeArc archives;
+Koffer opens them and shows every file. It can extract the parts that are stored or packed with
+LZMA. Most repacks also use methods whose source code was never published (lolz, lollypop, msc,
+magic2, xt); no program other than the repack's own installer can unpack those, so Koffer says
+which method blocks a file and suggests running `setup.exe` through Wine.
+
 ## Creating archives
 
 Select files and press **Add (Alt+A)**. In the dialog you choose:

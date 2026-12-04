@@ -140,9 +140,16 @@ pub fn looks_like_archive(name: &str) -> bool {
         // disk images, installers and app packages: containers people open to look inside
         ".img", ".dmg", ".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow", ".qcow2", ".swm", ".esd", ".msi", ".msp", ".msm",
         ".udf", ".xar", ".chm", ".cramfs", ".ipa", ".appx", ".appxbundle", ".msix", ".msixbundle", ".xapk", ".apks",
-        ".nupkg", ".whl", ".vsix", ".ova", ".udeb",
+        ".nupkg", ".whl", ".vsix", ".ova", ".udeb", ".arc",
     ];
     OPEN.iter().any(|e| lower.ends_with(e))
+}
+
+/// Like `looks_like_archive`, and also recognizes FreeArc data in ".bin" files (game repack
+/// parts) by its signature.
+pub fn is_archive_file(path: &Path) -> bool {
+    let name = file_name_of(path);
+    looks_like_archive(&name) || (name.to_lowercase().ends_with(".bin") && super::freearc::is_freearc(path))
 }
 
 /// Files that are archives inside but normally opened another way (programs, documents, comics,

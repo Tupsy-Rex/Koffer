@@ -21,6 +21,10 @@ written in Rust with Qt Quick.
 - Universal opener: disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2, WIM), installers and packages
   (MSI, DEB, RPM, APK, AppX, MSIX) open like archives; programs, Office files, EPUBs, comics and
   AppImages can be opened inside with Ctrl+PgDn or the tree arrow, and extracted from.
+- FreeArc archives (.arc, and the .bin parts of game repacks) are read natively: their files list,
+  browse and expand in the tree. Blocks stored or packed with LZMA extract with CRC checks; blocks
+  that use repack-only methods (lolz, lollypop, msc, magic2, xt, ...) or methods Koffer cannot
+  decode yet (srep, zstd, ...) are named in a clear message instead.
 - A Dolphin-style status box in the bottom-left corner: "7 folders, 8 files (13,9 GiB)", sizes
   in your locale.
 - Drag files and folders out of an archive onto Dolphin or the desktop: the drag starts at once

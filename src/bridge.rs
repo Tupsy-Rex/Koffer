@@ -782,7 +782,7 @@ fn fs_rows(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<Row> {
             mtime: util::mtime_of(&md).unwrap_or(0),
             path: path.to_string_lossy().to_string(),
             // archives open in place too
-            kids: items > 0 || (!is_dir && util::openable_inside(&path.to_string_lossy())),
+            kids: items > 0 || (!is_dir && (util::openable_inside(&path.to_string_lossy()) || util::is_archive_file(&path))),
             ..Default::default()
         });
     }
@@ -827,7 +827,7 @@ fn tree_archive(fs_dir: &Path, rel: &str) -> Option<(PathBuf, String)> {
     for (i, part) in parts.iter().enumerate() {
         acc.push(part);
         if acc.is_file() {
-            return util::openable_inside(part).then(|| (acc.clone(), parts[i + 1..].join("/")));
+            return (util::openable_inside(part) || util::is_archive_file(&acc)).then(|| (acc.clone(), parts[i + 1..].join("/")));
         }
         if !acc.is_dir() {
             return None;
@@ -1707,7 +1707,7 @@ impl qobject::Backend {
             self.set_fs_dir(p, vec![]);
             return q("{}");
         }
-        if util::looks_like_archive(&name) {
+        if util::is_archive_file(&p) {
             let display = p.to_string_lossy().to_string();
             self.open_archive(p, display, String::new(), false, vec![]);
             return q("{}");

@@ -1,4 +1,5 @@
 pub mod entry;
+pub mod freearc;
 pub mod compare;
 pub mod hashing;
 pub mod log;
