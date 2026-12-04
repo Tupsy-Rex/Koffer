@@ -1200,6 +1200,25 @@ ApplicationWindow {
                     return true
                 },
                 function () {
+                    // archives open in the tree like folders: their listing is read in the background
+                    resetJob()
+                    backend.toggleExpand("demo.7z")
+                    return true
+                },
+                function () {
+                    if (!jobDone || table.indexOfName("demo.7z/docs") < 0) return false
+                    var it = table.delegateItem(table.indexOfName("demo.7z/docs"))
+                    check(jobOk && it !== null && it.label === "docs" && it.depth === 1 && it.hasChildren, "opening demo.7z in the tree lists its docs folder")
+                    backend.toggleExpand("demo.7z/docs")
+                    var f = table.delegateItem(table.indexOfName("demo.7z/docs/readme.txt"))
+                    check(f !== null && f.depth === 2 && f.size === "6", "a folder inside it opens too, showing readme.txt (6 bytes)")
+                    var mime = root.parseOr(backend.dragData(JSON.stringify(["demo.7z/docs/sub"])), {})
+                    check(mime["application/x-kde-ark-dndextract-path"] === "/DndExtract", "entries inside it can be dragged out")
+                    backend.toggleExpand("demo.7z")
+                    check(table.indexOfName("demo.7z/docs") < 0 && !backend.inArchive, "closing it hides them; the folder view stays")
+                    return true
+                },
+                function () {
                     backend.applyFilter("*.7z")
                     check(table.count === 2 && table.indexOfName("demo.7z") === 1, "filter *.7z shows only demo.7z (" + backend.totalText + ")")
                     backend.applyFilter("DOC")

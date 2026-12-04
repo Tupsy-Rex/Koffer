@@ -330,6 +330,8 @@ struct Row {
     depth: u32,
     kids: bool,
     open: bool,
+    /// an entry of an archive opened in the folder tree (not a file on disk)
+    inner: bool,
 }
 
 #[derive(Clone)]
@@ -481,6 +483,8 @@ pub struct State {
     /// folders expanded in the Details view tree (names relative to `expand_loc`)
     expanded: std::collections::HashSet<String>,
     expand_loc: String,
+    /// archives opened in the folder tree, by their path on disk
+    tree_arcs: std::collections::HashMap<PathBuf, Opened>,
     next_tab: u64,
     /// set while a job result is applied to a tab that is not shown: no redraws
     suppress: bool,
@@ -748,7 +752,8 @@ fn fs_rows(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<Row> {
             size: if is_dir { 0 } else { md.len() },
             mtime: util::mtime_of(&md).unwrap_or(0),
             path: path.to_string_lossy().to_string(),
-            kids: items > 0,
+            // archives open in place too
+            kids: items > 0 || (!is_dir && util::looks_like_archive(&path.to_string_lossy())),
             ..Default::default()
         });
     }
@@ -785,6 +790,23 @@ fn special_folder_icon(path: &Path) -> Option<&'static str> {
     dirs.iter().find(|(p, _)| p == path).map(|(_, i)| *i)
 }
 
+/// For a folder-tree name relative to `fs_dir`: the archive on disk it goes through and the path
+/// inside it ("" for the archive itself). None for plain files and folders.
+fn tree_archive(fs_dir: &Path, rel: &str) -> Option<(PathBuf, String)> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut acc = fs_dir.to_path_buf();
+    for (i, part) in parts.iter().enumerate() {
+        acc.push(part);
+        if acc.is_file() {
+            return util::looks_like_archive(part).then(|| (acc.clone(), parts[i + 1..].join("/")));
+        }
+        if !acc.is_dir() {
+            return None;
+        }
+    }
+    None
+}
+
 /// Sort: ".." first, folders before files, then by column.
 fn sort_rows(rows: &mut [Row], col: i32, asc: bool) {
     rows.sort_by(|a, b| {
@@ -816,7 +838,7 @@ fn expand_rows(rows: Vec<Row>, depth: u32, expanded: &std::collections::HashSet<
     let mut out = Vec::with_capacity(rows.len());
     for mut r in rows {
         r.depth = depth;
-        let open = r.d && !r.up && r.kids && expanded.contains(&r.n);
+        let open = !r.up && r.kids && expanded.contains(&r.n); // folders, and archives on disk
         r.open = open;
         let name = r.n.clone();
         out.push(r);
@@ -895,6 +917,10 @@ struct Outcome {
     refresh: bool,
     password: Option<String>,
     temp: Option<TempWatch>,
+    /// an archive listed for the folder tree: (path it was opened as, listing)
+    peek: Option<(PathBuf, Opened)>,
+    /// close this folder-tree entry again (its archive could not be read)
+    untree: Option<String>,
 }
 
 fn fail(e: OpError) -> Outcome {
@@ -992,6 +1018,7 @@ impl qobject::Backend {
         if self.rust().st.expand_loc != location {
             let st = self.as_mut().st();
             st.expanded.clear();
+            st.tree_arcs.clear();
             st.expand_loc = location.clone();
         }
         if !flat && filter.is_empty() && !self.rust().st.expanded.is_empty() {
@@ -1003,7 +1030,27 @@ impl qobject::Backend {
                         let dir = if lv.dir.is_empty() { rel.to_string() } else { format!("{}/{rel}", lv.dir) };
                         idx.children(&dir).iter().map(|&i| &idx.entries[i]).map(|e| arc_row(idx, e, format!("{rel}/{}", entry::base(&e.path)))).collect()
                     }
-                    None => fs_rows(&self.rust().st.fs_dir.join(rel), rel, show_hidden),
+                    None => match tree_archive(&self.rust().st.fs_dir, rel) {
+                        // inside an archive opened in the tree: its listing, once it has been read
+                        Some((ap, inner)) => match self.rust().st.tree_arcs.get(&ap) {
+                            Some(arc) => {
+                                let idx = &arc.index;
+                                idx.children(&inner)
+                                    .iter()
+                                    .map(|&i| &idx.entries[i])
+                                    .map(|e| {
+                                        let mut r = Row { inner: true, ..arc_row(idx, e, format!("{rel}/{}", entry::base(&e.path))) };
+                                        if e.is_dir {
+                                            r.s = plural(idx.children(&e.path).len(), "item", "items"); // like the folders on disk
+                                        }
+                                        r
+                                    })
+                                    .collect()
+                            }
+                            None => Vec::new(),
+                        },
+                        None => fs_rows(&self.rust().st.fs_dir.join(rel), rel, show_hidden),
+                    },
                 }
             };
             rows = expand_rows(rows, 0, &expanded, &list, col, asc);
@@ -1309,6 +1356,15 @@ impl qobject::Backend {
                 lv.arc.password = Some(pw);
             }
         }
+        if let Some((path, arc)) = out.peek.take() {
+            self.as_mut().st().tree_arcs.insert(path, arc);
+            self.as_mut().rebuild();
+        }
+        if let Some(name) = out.untree.take() {
+            let inside = format!("{name}/");
+            self.as_mut().st().expanded.retain(|e| e != &name && !e.starts_with(&inside));
+            self.as_mut().rebuild();
+        }
         if let Some((arc, display, dir, nested, select)) = out.open {
             if !nested {
                 // File > Recent archives: newest first, at most 10
@@ -1576,6 +1632,14 @@ impl qobject::Backend {
                 };
             }
             self.start_open_external(&q(&name));
+            return q("{}");
+        }
+        if let Some((ap, inner)) = self.tree_inner(&name) {
+            // an entry shown inside an archive in the folder tree: open the archive there
+            let is_dir = self.rust().st.tree_arcs.get(&ap).map(|a| a.index.is_dir(&inner)).unwrap_or(true);
+            let (dir, select) = if is_dir { (inner, vec![]) } else { (entry::parent(&inner).to_string(), vec![entry::base(&inner).to_string()]) };
+            let display = ap.to_string_lossy().to_string();
+            self.open_archive(ap, display, dir, false, select);
             return q("{}");
         }
         let p = self.resolve_fs(&name);
@@ -1950,7 +2014,7 @@ impl qobject::Backend {
 
     pub fn start_delete(mut self: Pin<&mut Self>, names: &QString) {
         let names = names_of(names);
-        if names.is_empty() {
+        if names.is_empty() || self.as_mut().refuse_tree_inner(&names) {
             return;
         }
         if let Some(lv) = self.top() {
@@ -1980,7 +2044,7 @@ impl qobject::Backend {
 
     pub fn start_rename(mut self: Pin<&mut Self>, old_name: &QString, new_name: &QString) {
         let (old, new) = (old_name.to_string(), new_name.to_string());
-        if new.is_empty() || new.contains('/') || old == new {
+        if new.is_empty() || new.contains('/') || old == new || self.as_mut().refuse_tree_inner(std::slice::from_ref(&old)) {
             return;
         }
         if let Some(lv) = self.top() {
@@ -2281,6 +2345,28 @@ impl qobject::Backend {
             })
             .to_string());
         }
+        let inner: Vec<(PathBuf, String)> = names.iter().filter_map(|n| self.tree_inner(n)).collect();
+        if !inner.is_empty() {
+            // entries of an archive opened in the folder tree: extract on drop, like inside it
+            let ap = inner[0].0.clone();
+            let Some(arc) = self.rust().st.tree_arcs.get(&ap).cloned() else { return q("{}") };
+            if inner.len() != names.len() || inner.iter().any(|(p, _)| *p != ap) {
+                return q("{}");
+            }
+            let service = qobject::dnd_register(dnd_dropped);
+            if service.is_empty() {
+                return q("{}");
+            }
+            let parents: std::collections::HashSet<&str> = inner.iter().map(|(_, i)| entry::parent(i)).collect();
+            let base = if parents.len() == 1 { parents.into_iter().next().unwrap_or("").to_string() } else { String::new() };
+            let sel = inner.into_iter().map(|(_, i)| i).collect();
+            *DND.lock().unwrap() = Some(DndPending { thread: self.qt_thread(), arc, sel, base });
+            return q(json!({
+                "application/x-kde-ark-dndextract-service": service,
+                "application/x-kde-ark-dndextract-path": "/DndExtract",
+            })
+            .to_string());
+        }
         let urls: Vec<String> = names.iter().map(|n| file_url(&self.resolve_fs(n))).collect();
         q(json!({"text/uri-list": urls.join("\r\n") + "\r\n"}).to_string())
     }
@@ -2293,9 +2379,38 @@ impl qobject::Backend {
             let inside = format!("{n}/");
             st.expanded.retain(|e| e != &n && !e.starts_with(&inside));
         } else {
-            st.expanded.insert(n);
+            st.expanded.insert(n.clone());
+            // an archive on disk: read its listing in the background, then show it
+            if self.top().is_none() {
+                if let Some((ap, inner)) = tree_archive(&self.rust().st.fs_dir, &n) {
+                    if inner.is_empty() && !self.rust().st.tree_arcs.contains_key(&ap) {
+                        let name = util::file_name_of(&ap);
+                        self.as_mut().spawn_job("peek", "Reading archive".into(), format!("Reading {name}"), move |ctx| match ops::open(ctx, &ops::first_volume(&ap)) {
+                            Ok(a) => Outcome { ok: true, peek: Some((ap, a)), ..Default::default() },
+                            Err(e) => Outcome { untree: Some(n), ..fail(e) },
+                        });
+                    }
+                }
+            }
         }
         self.rebuild();
+    }
+
+    /// For a folder-tree row inside an archive on disk: (archive path, path inside it).
+    fn tree_inner(&self, name: &str) -> Option<(PathBuf, String)> {
+        if self.top().is_some() || !self.row(name).map(|r| r.inner).unwrap_or(false) {
+            return None;
+        }
+        tree_archive(&self.rust().st.fs_dir, name).filter(|(_, inner)| !inner.is_empty())
+    }
+
+    /// Changing files inside an archive needs it opened; says so and returns true for such rows.
+    fn refuse_tree_inner(mut self: Pin<&mut Self>, names: &[String]) -> bool {
+        if names.iter().any(|n| self.tree_inner(n).is_some()) {
+            self.as_mut().error(q("Open the archive to work with the files inside it (double-click them)."));
+            return true;
+        }
+        false
     }
 
     pub fn collapse_all(mut self: Pin<&mut Self>) {
@@ -2869,7 +2984,10 @@ impl qobject::Backend {
         q(v.join("\n"))
     }
 
-    pub fn copy_files(self: Pin<&mut Self>, names: &QString) {
+    pub fn copy_files(mut self: Pin<&mut Self>, names: &QString) {
+        if self.as_mut().refuse_tree_inner(&names_of(names)) {
+            return;
+        }
         let urls = self.clipboard_urls(names);
         if !urls.is_empty() {
             qobject::set_clipboard(&urls.join("\n"), true);
