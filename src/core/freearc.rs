@@ -11,10 +11,11 @@
 //! block's chain: "storing" and LZMA are built in. Repack tools add their own methods, several of
 //! them closed source; those blocks are reported by name instead of failing vaguely.
 
+use super::arcpipe;
 use super::entry::{normalize, Entry, Props};
 use super::job::{Ctx, OpError, OpResult};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const SIG: &[u8; 4] = b"ArC\x01";
@@ -61,7 +62,7 @@ fn u32le(b: &[u8], i: &mut usize) -> OpResult<u32> {
 }
 
 /// Dictionary size from an "lzma:...:d1m" style method (default 1 MB, FreeArc's control blocks).
-fn lzma_dict(method: &str) -> u32 {
+pub(crate) fn lzma_dict(method: &str) -> u32 {
     for part in method.split(':') {
         if let Some(d) = part.strip_prefix('d') {
             let (num, mul) = match d.chars().last() {
@@ -228,12 +229,7 @@ fn chain(method: &str) -> Vec<String> {
 }
 
 /// Methods made by repack tools whose source code is not published.
-const CLOSED: &[&str] = &["lolz", "lollypop", "msc", "magic", "magic2", "magic2l", "xt", "xtool", "oodle", "kraken", "leviathan", "razor"];
-
-fn can_extract(method: &str) -> Result<(), Vec<String>> {
-    let missing: Vec<String> = chain(method).into_iter().filter(|m| m != "storing" && m != "lzma").collect();
-    if missing.is_empty() { Ok(()) } else { Err(missing) }
-}
+const CLOSED: &[&str] = &["lolz", "lollypop", "magic", "magic2", "magic2l", "xt", "xtool", "oodle", "kraken", "leviathan", "razor"];
 
 pub fn list(path: &Path) -> OpResult<(Vec<Entry>, Props)> {
     let blocks = blocks(path)?;
@@ -278,8 +274,6 @@ fn selected(p: &str, sel: &[String]) -> bool {
     sel.is_empty() || sel.iter().any(|s| super::entry::is_under(p, s))
 }
 
-/// Extracts the selected entries. Blocks whose methods Koffer cannot decode are skipped and
-/// reported by name; folders are always created.
 /// Unpacks into a temporary folder and checks every CRC32; true when nothing was damaged.
 pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<bool> {
     let tmp = super::util::new_temp_dir("freearc-test");
@@ -289,64 +283,92 @@ pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<bool> {
     Ok(ctx.messages().is_empty())
 }
 
+/// Extracts the selected entries. Blocks whose methods Koffer cannot decode are skipped and
+/// reported by name; folders are always created. Repack parts are first checked against the
+/// MD5 list that comes with them.
 pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<()> {
     let blocks = blocks(path)?;
-    let total: u64 = blocks.iter().flat_map(|b| &b.files).filter(|f| !f.is_dir && selected(&normalize(&f.path), sel)).map(|f| f.size).sum();
-    let mut done = 0u64;
     let mut unsupported: Vec<String> = Vec::new();
     let mut skipped_files = 0usize;
-    let mut f = File::open(path)?;
+    // per block: decoding stages and how far decoding has to go (end of the last wanted file)
+    let mut work = Vec::new();
     for b in &blocks {
-        let wanted: Vec<&ArcFile> = b.files.iter().filter(|x| selected(&normalize(&x.path), sel)).collect();
-        if wanted.is_empty() {
-            continue;
-        }
-        for x in wanted.iter().filter(|x| x.is_dir) {
+        for x in b.files.iter().filter(|x| x.is_dir && selected(&normalize(&x.path), sel)) {
             std::fs::create_dir_all(dest.join(normalize(&x.path)))?;
         }
-        if wanted.iter().all(|x| x.is_dir) {
+        let mut at = 0u64;
+        let mut stop_at = 0u64;
+        for x in b.files.iter().filter(|x| !x.is_dir) {
+            at += x.size;
+            if selected(&normalize(&x.path), sel) {
+                stop_at = at;
+            }
+        }
+        let wanted = b.files.iter().filter(|x| !x.is_dir && selected(&normalize(&x.path), sel)).count();
+        if wanted == 0 {
             continue;
         }
-        if let Err(missing) = can_extract(&b.method) {
-            for m in missing {
-                if !unsupported.contains(&m) {
-                    unsupported.push(m);
+        match arcpipe::plan(&b.method) {
+            Ok(stages) => work.push((b, stages, stop_at)),
+            Err(missing) => {
+                for m in missing {
+                    if !unsupported.contains(&m) {
+                        unsupported.push(m);
+                    }
                 }
+                skipped_files += wanted;
             }
-            skipped_files += wanted.iter().filter(|x| !x.is_dir).count();
-            continue;
         }
-        // decode the whole solid block, then cut it into files
-        ctx.checkpoint()?;
-        let packed = read_at(&mut f, b.pos, b.packed)?;
-        let size: u64 = b.files.iter().filter(|x| !x.is_dir).map(|x| x.size).sum();
-        let mut data = packed;
-        for m in b.method.split('+').rev() {
-            let target = size as usize;
-            data = unpack_control(m, data, target)?;
+    }
+    let grand: u64 = work.iter().map(|w| w.2).sum::<u64>().max(1);
+    if !work.is_empty() {
+        arcpipe::check_md5(ctx, path)?;
+    }
+    let tmp = dest.join(format!(".koffer-solid-{}", std::process::id()));
+    let mut crc_ok = 0usize;
+    let mut crc_bad: Vec<String> = Vec::new();
+    let mut base = 0u64;
+    let res = (|| -> OpResult<()> {
+        for (b, stages, stop_at) in &work {
+            let mut files = Vec::new();
+            let mut wanted_paths = std::collections::HashSet::new();
+            for (i, x) in b.files.iter().filter(|x| !x.is_dir).enumerate() {
+                let p = normalize(&x.path);
+                let out = if selected(&p, sel) && !p.is_empty() {
+                    wanted_paths.insert(dest.join(&p));
+                    dest.join(&p)
+                } else {
+                    tmp.join(i.to_string())
+                };
+                files.push(arcpipe::OutFile { path: out, size: x.size, mtime: x.mtime, crc: x.crc });
+            }
+            let block_total: u64 = files.iter().map(|f| f.size).sum();
+            let mut f = File::open(path)?;
+            f.seek(SeekFrom::Start(b.pos))?;
+            let start = base;
+            let mut prog = |pos: u64, p: &Path| {
+                let shown = p.strip_prefix(dest).map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
+                ctx.progress(((start + pos.min(*stop_at)) * 100 / grand) as u32, &shown);
+            };
+            let mut solid = arcpipe::Solid::new(ctx, files, *stop_at, &mut prog);
+            arcpipe::decode_block(stages, f.take(b.packed), block_total, &mut solid)?;
+            crc_ok += solid.crc_ok;
+            for p in solid.crc_bad.iter().filter(|p| wanted_paths.contains(*p)) {
+                crc_bad.push(p.strip_prefix(dest).unwrap_or(p).to_string_lossy().to_string());
+            }
+            base += stop_at;
         }
-        let mut at = 0usize;
-        for x in &b.files {
-            if x.is_dir {
-                continue;
-            }
-            let end = at + x.size as usize;
-            let bytes = data.get(at..end).ok_or_else(|| bad("block shorter than its files"))?;
-            at = end;
-            let p = normalize(&x.path);
-            if !selected(&p, sel) {
-                continue;
-            }
-            if crc32fast::hash(bytes) != x.crc {
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res?;
+    if !crc_bad.is_empty() {
+        if crc_ok == 0 {
+            ctx.msg("The checksums stored in this archive use a scheme Koffer does not know, so the extracted files could not be checked against them.");
+        } else {
+            for p in crc_bad {
                 ctx.msg(format!("{p}: CRC mismatch, the data is damaged"));
             }
-            let out = dest.join(&p);
-            if let Some(parent) = out.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            File::create(&out)?.write_all(bytes)?;
-            done += x.size;
-            ctx.progress((done * 100 / total.max(1)) as u32, &p);
         }
     }
     if !unsupported.is_empty() {

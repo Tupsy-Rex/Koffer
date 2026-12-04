@@ -1,5 +1,10 @@
 pub mod entry;
+pub mod arcpipe;
+pub mod bcm;
 pub mod freearc;
+pub mod msc;
+pub mod srep;
+pub mod tak;
 pub mod compare;
 pub mod hashing;
 pub mod log;
