@@ -24,8 +24,9 @@ pub mod qobject {
         fn set_clipboard(text: &str, as_urls: bool);
         fn clipboard_paths() -> String;
         fn notify(summary: &str, body: &str, icon: &str, url: &str) -> bool;
-        fn jobview_start(title: &str, icon: &str) -> String;
-        fn jobview_update(path: &str, percent: u32, file: &str);
+        fn jobview_start(title: &str, icon: &str, id: u64, handler: fn(id: u64, action: i32)) -> String;
+        fn jobview_update(path: &str, percent: u32, file: &str, time: &str);
+        fn jobview_available() -> bool;
         fn jobview_suspend(path: &str, suspended: bool);
         fn jobview_finish(path: &str, error: &str);
         fn wallet_available() -> bool;
@@ -185,6 +186,10 @@ pub mod qobject {
         fn set_job_paused(self: Pin<&mut Backend>, paused: bool);
         #[qinvokable]
         fn set_background(self: Pin<&mut Backend>, background: bool);
+        #[qinvokable]
+        fn tray_covers_focus(self: &Backend) -> bool;
+        #[qinvokable]
+        fn tray_refresh(self: Pin<&mut Backend>);
         #[qinvokable]
         fn set_default_password(self: Pin<&mut Backend>, password: &QString);
         #[qinvokable]
@@ -642,6 +647,26 @@ fn trace_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KOFFER_TRACE").is_some())
 }
+/// Jobs that get a Plasma job notification.
+const TRACKED: [&str; 10] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark", "convert", "protect", "checksums"];
+
+/// For the job notifications' buttons, which arrive outside any Backend call.
+static TRAY_THREAD: Mutex<Option<cxx_qt::CxxQtThread<qobject::Backend>>> = Mutex::new(None);
+
+fn tray_button(id: u64, action: i32) {
+    let Some(thread) = TRAY_THREAD.lock().unwrap().clone() else { return };
+    let _ = thread.queue(move |b: Pin<&mut qobject::Backend>| b.tray_action(id, action));
+}
+
+/// 125 -> "2:05", 3725 -> "1:02:05"
+fn clock(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
 /// The drag that is in flight from inside an archive, waiting for the drop target to call back.
 struct DndPending {
     thread: cxx_qt::CxxQtThread<qobject::Backend>,
@@ -1284,7 +1309,6 @@ impl qobject::Backend {
 
     /// Mirrors progress of long jobs into Plasma's system tray (after they have run for a second).
     fn tray_update(mut self: Pin<&mut Self>, id: u64, pct: u32, file: &str) {
-        const TRACKED: [&str; 10] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark", "convert", "protect", "checksums"];
         let enabled = self.rust().st.settings["trayProgress"].as_bool().unwrap_or(true);
         let Some(j) = self.as_mut().st().jobs.iter_mut().find(|j| j.id == id) else { return };
         if !enabled || j.tray_off || !TRACKED.contains(&j.kind.as_str()) {
@@ -1294,7 +1318,7 @@ impl qobject::Backend {
             if j.started.elapsed().as_millis() < 1000 {
                 return;
             }
-            let path = qobject::jobview_start(&j.title, "package-x-generic");
+            let path = qobject::jobview_start(&j.title, "package-x-generic", id, tray_button);
             if path.is_empty() {
                 j.tray_off = true; // no tracker running: don't ask again for this job
                 return;
@@ -1302,8 +1326,50 @@ impl qobject::Backend {
             j.view = Some(path);
         }
         if let Some(view) = &j.view {
-            qobject::jobview_update(view, pct, file);
+            // "0:02 spent, about 0:31 left", like the progress window
+            let spent = j.started.elapsed().as_secs();
+            let mut time = format!("{} spent", clock(spent));
+            if (1..100).contains(&pct) && !j.paused {
+                time += &format!(", about {} left", clock(spent * u64::from(100 - pct) / u64::from(pct)));
+            }
+            qobject::jobview_update(view, pct, file, &time);
         }
+        *TRAY_THREAD.lock().unwrap() = Some(self.qt_thread());
+    }
+
+    /// Whether the job the progress window would show is shown by Plasma's job notification
+    /// instead (setting on, tracker running, a kind of job it tracks).
+    pub fn tray_covers_focus(&self) -> bool {
+        let st = &self.rust().st;
+        let enabled = st.settings["trayProgress"].as_bool().unwrap_or(true);
+        let Some(j) = self.focus_id().and_then(|id| st.jobs.iter().find(|j| j.id == id)) else { return false };
+        enabled && !j.tray_off && TRACKED.contains(&j.kind.as_str()) && qobject::jobview_available()
+    }
+
+    /// Starts / updates the notifications of running jobs (called every second while busy, so the
+    /// time and jobs that report little progress stay current).
+    pub fn tray_refresh(mut self: Pin<&mut Self>) {
+        let jobs: Vec<(u64, u32, String)> = self.rust().st.jobs.iter().map(|j| (j.id, j.progress, j.file.clone())).collect();
+        for (id, pct, file) in jobs {
+            self.as_mut().tray_update(id, pct, &file);
+        }
+    }
+
+    /// A button in a job notification: 0 cancel, 1 pause, 2 resume.
+    fn tray_action(mut self: Pin<&mut Self>, id: u64, action: i32) {
+        if action == 0 {
+            self.cancel_job_id(id as i32);
+            return;
+        }
+        let paused = action == 1;
+        if let Some(j) = self.as_mut().st().jobs.iter_mut().find(|j| j.id == id) {
+            j.pause.store(paused, Ordering::Relaxed);
+            j.paused = paused;
+            if let Some(view) = &j.view {
+                qobject::jobview_suspend(view, paused);
+            }
+        }
+        self.as_mut().update_focus();
     }
 
     fn finish_job(mut self: Pin<&mut Self>, id: u64, kind: &str, out: Outcome, msgs: Vec<String>) {

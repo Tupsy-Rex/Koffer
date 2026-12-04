@@ -15,6 +15,9 @@ written in Rust with Qt Quick.
   have their own icons.
 - Archives open in that tree like folders: their contents are read in the background, folders
   inside open further, entries can be dragged out, and double-clicking one opens the archive there.
+- Progress lives in Plasma's job notification: percent, current file, time spent and left, and
+  working Pause/Resume/Cancel buttons; the separate progress window only appears without it.
+  Pause and Cancel now also act in the middle of one huge file in .tar archives.
 - A Dolphin-style status box in the bottom-left corner: "7 folders, 8 files (13,9 GiB)", sizes
   in your locale.
 - Drag files and folders out of an archive onto Dolphin or the desktop: the drag starts at once

@@ -15,8 +15,13 @@ void set_clipboard(rust::Str text, bool as_urls);
 bool notify(rust::Str summary, rust::Str body, rust::Str icon, rust::Str url);
 // Plasma job tracker (org.kde.JobViewV2): progress for long jobs in the system tray.
 // jobview_start returns the view's object path, or "" when no tracker is running.
-rust::String jobview_start(rust::Str title, rust::Str icon);
-void jobview_update(rust::Str path, uint32_t percent, rust::Str file);
+// Capabilities: cancel + pause/resume. The notification's buttons call `handler(id, action)` on the
+// GUI thread: 0 cancel, 1 pause, 2 resume.
+rust::String jobview_start(rust::Str title, rust::Str icon, uint64_t id, rust::Fn<void(uint64_t, int32_t)> handler);
+// Percent, current file, and time spent / left (empty when unknown), shown under "Details".
+void jobview_update(rust::Str path, uint32_t percent, rust::Str file, rust::Str time);
+// True when Plasma's job tracker (the notification with a progress bar) is running.
+bool jobview_available();
 void jobview_suspend(rust::Str path, bool suspended);
 void jobview_finish(rust::Str path, rust::Str error);
 // KWallet (org.kde.KWallet via kwalletd6), folder "Koffer Archives", key = archive path.

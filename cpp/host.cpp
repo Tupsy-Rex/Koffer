@@ -5,7 +5,10 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QAction>
+#include <QDBusConnectionInterface>
 #include <QDBusError>
+#include <QHash>
 #include <QDBusReply>
 #include <QDBusVirtualObject>
 #include <QVariantMap>
@@ -150,23 +153,38 @@ static QDBusMessage jobCall(rust::Str path, const char *method)
                                           QString::fromLatin1(method));
 }
 
-rust::String jobview_start(rust::Str title, rust::Str icon)
+// The notification's Cancel / Pause / Resume buttons arrive as D-Bus signals on the job view. With no
+// moc here, each signal triggers a QAction (a ready-made slot) whose triggered() calls back into Rust.
+static QHash<QString, QList<QAction *>> jobActions;
+
+rust::String jobview_start(rust::Str title, rust::Str icon, uint64_t id, rust::Fn<void(uint64_t, int32_t)> handler)
 {
     QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kuiserver"), QStringLiteral("/JobViewServer"),
                                                     QStringLiteral("org.kde.JobViewServer"), QStringLiteral("requestView"));
-    m << QStringLiteral("Koffer") << qs(icon) << int(0); // capabilities 0: cancel/pause stay in Koffer's window
+    m << QStringLiteral("Koffer") << qs(icon) << int(1 | 2); // Killable | Suspendable
     QDBusReply<QDBusObjectPath> r = QDBusConnection::sessionBus().call(m, QDBus::Block, 1500);
     if (!r.isValid())
         return rust::String();
-    const QByteArray path = r.value().path().toUtf8();
+    const QString viewPath = r.value().path();
+    const QByteArray path = viewPath.toUtf8();
     rust::Str p(path.constData(), size_t(path.size()));
     QDBusMessage info = jobCall(p, "setInfoMessage");
     info << qs(title);
     QDBusConnection::sessionBus().send(info);
+    const char *signalNames[] = {"cancelRequested", "suspendRequested", "resumeRequested"};
+    QList<QAction *> actions;
+    for (int action = 0; action < 3; ++action) {
+        auto *a = new QAction(QCoreApplication::instance());
+        QObject::connect(a, &QAction::triggered, [handler, id, action]() { handler(id, action); });
+        QDBusConnection::sessionBus().connect(QString(), viewPath, QStringLiteral("org.kde.JobViewV2"),
+                                              QString::fromLatin1(signalNames[action]), a, SLOT(trigger()));
+        actions << a;
+    }
+    jobActions.insert(viewPath, actions);
     return rust::String(path.constData(), size_t(path.size()));
 }
 
-void jobview_update(rust::Str path, uint32_t percent, rust::Str file)
+void jobview_update(rust::Str path, uint32_t percent, rust::Str file, rust::Str time)
 {
     QDBusMessage pct = jobCall(path, "setPercent");
     pct << uint(percent);
@@ -176,6 +194,17 @@ void jobview_update(rust::Str path, uint32_t percent, rust::Str file)
         f << uint(0) << QStringLiteral("File") << qs(file);
         QDBusConnection::sessionBus().send(f);
     }
+    if (time.size() > 0) {
+        QDBusMessage t = jobCall(path, "setDescriptionField");
+        t << uint(1) << QStringLiteral("Time") << qs(time);
+        QDBusConnection::sessionBus().send(t);
+    }
+}
+
+bool jobview_available()
+{
+    QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
+    return bus && bus->isServiceRegistered(QStringLiteral("org.kde.kuiserver")).value();
 }
 
 void jobview_suspend(rust::Str path, bool suspended)
@@ -187,6 +216,8 @@ void jobview_suspend(rust::Str path, bool suspended)
 
 void jobview_finish(rust::Str path, rust::Str error)
 {
+    for (QAction *a : jobActions.take(qs(path)))
+        a->deleteLater();
     QDBusMessage m = jobCall(path, "terminate");
     m << qs(error);
     QDBusConnection::sessionBus().send(m);

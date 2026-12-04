@@ -65,7 +65,7 @@ DialogWindow {
             CheckBox { id: frosted; text: qsTr("F&rosted translucent window (blurs the desktop behind it)") }
             CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
             CheckBox { id: notify; text: qsTr("Show desktop &notifications when long operations finish") }
-            CheckBox { id: tray; text: qsTr("Show progress of long operations in the system &tray") }
+            CheckBox { id: tray; text: qsTr("Show progress in a Plasma notification instead of a &window") }
             CheckBox { id: wallet; text: qsTr("Fill in archive passwords saved in &KWallet") }
             CheckBox { id: safety; text: qsTr("&Warn before extracting archives that look unsafe") }
             CheckBox { id: backup; text: qsTr("Keep a &backup copy (name.bak) before changing an archive") }

@@ -173,7 +173,7 @@ pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
     }
     match reader_for(path) {
         Tool::Tar => {
-            let entries = tarfmt::list(path)?;
+            let entries = tarfmt::list_with(Some(ctx), path)?;
             let comp = tarfmt::comp_for(path).unwrap_or(Comp::None);
             let props = Props {
                 kind: comp.name().into(),

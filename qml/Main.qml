@@ -54,7 +54,15 @@ ApplicationWindow {
     Timer {
         id: progressDelay
         interval: 350
-        onTriggered: if (backend.busy) progressWin.open()
+        // Plasma's job notification shows progress, time and Pause/Cancel: no extra window then
+        onTriggered: if (backend.busy && !backend.trayCoversFocus()) progressWin.open()
+    }
+    Timer {
+        // keeps the job notifications' time current, and starts them for quiet jobs
+        interval: 1000
+        repeat: true
+        running: backend.busy
+        onTriggered: backend.trayRefresh()
     }
 
     // ---------- helpers ----------
@@ -611,6 +619,7 @@ ApplicationWindow {
         FileTable {
             id: table
             SplitView.fillWidth: true
+            bottomInset: statusBox.height + 4
             bgAlpha: backend.translucent ? 0.35 : 1
             model: backend
             count: backend.count

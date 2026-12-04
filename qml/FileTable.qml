@@ -34,6 +34,8 @@ FocusScope {
     signal contextMenuRequested(real x, real y)
     signal dragOutRequested
     signal expandToggled(string name)
+    // room left under the last row for what lies over the list's bottom edge (the status box)
+    property int bottomInset: 0
     signal filesDropped(var urls)
     signal renameRequested(string oldName, string newName)
     signal sortRequested(int column)
@@ -382,6 +384,7 @@ FocusScope {
 
         ListView {
             id: list
+            bottomMargin: ft.bottomInset // the last row can scroll above the status box
             visible: ft.viewMode === "details"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -514,6 +517,7 @@ FocusScope {
         // List and Icons views
         GridView {
             id: grid
+            bottomMargin: ft.bottomInset
             visible: ft.viewMode !== "details"
             Layout.fillWidth: true
             Layout.fillHeight: true

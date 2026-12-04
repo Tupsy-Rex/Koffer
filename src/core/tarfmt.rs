@@ -4,6 +4,8 @@
 use super::entry::{is_under, normalize, Entry};
 use super::job::{Ctx, OpError, OpResult};
 use super::util;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -49,21 +51,38 @@ pub fn comp_for(path: &Path) -> Option<Comp> {
     }
 }
 
-struct Counting<R> {
+struct Counting<'a, R> {
     inner: R,
     n: Arc<AtomicU64>,
+    watch: Option<Watch<'a>>,
 }
 
-impl<R: Read> Read for Counting<R> {
+/// Lets a job pause, cancel and see progress in the middle of one big file, not only between files.
+struct Watch<'a> {
+    ctx: &'a Ctx,
+    total: u64,
+    /// the entry being read, for the progress display
+    name: Rc<RefCell<String>>,
+}
+
+impl<R: Read> Read for Counting<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(w) = &self.watch {
+            if w.ctx.checkpoint().is_err() {
+                return Err(io::Error::other("cancelled"));
+            }
+        }
         let r = self.inner.read(buf)?;
-        self.n.fetch_add(r as u64, Ordering::Relaxed);
+        let n = self.n.fetch_add(r as u64, Ordering::Relaxed) + r as u64;
+        if let Some(w) = &self.watch {
+            w.ctx.progress((n * 100 / w.total.max(1)) as u32, &w.name.borrow());
+        }
         Ok(r)
     }
 }
 
-fn open_reader(path: &Path, comp: Comp, counter: Arc<AtomicU64>) -> io::Result<Box<dyn Read>> {
-    let f = Counting { inner: BufReader::with_capacity(1 << 16, File::open(path)?), n: counter };
+fn open_reader<'a>(path: &Path, comp: Comp, counter: Arc<AtomicU64>, watch: Option<Watch<'a>>) -> io::Result<Box<dyn Read + 'a>> {
+    let f = Counting { inner: BufReader::with_capacity(1 << 16, File::open(path)?), n: counter, watch };
     Ok(match comp {
         Comp::None => Box::new(f),
         Comp::Gzip => Box::new(flate2::read::MultiGzDecoder::new(f)),
@@ -93,11 +112,19 @@ fn err(e: io::Error) -> OpError {
 }
 
 pub fn list(path: &Path) -> OpResult<Vec<Entry>> {
+    list_with(None, path)
+}
+
+/// Like `list`; with a job context, reading the (possibly huge) archive can be paused, cancelled
+/// and shows progress.
+pub fn list_with(ctx: Option<&Ctx>, path: &Path) -> OpResult<Vec<Entry>> {
     let comp = comp_for(path).unwrap_or(Comp::None);
-    let mut ar = tar::Archive::new(open_reader(path, comp, Arc::default())?);
+    let watch = ctx.map(|ctx| Watch { ctx, total: std::fs::metadata(path).map(|m| m.len()).unwrap_or(1), name: Rc::default() });
+    let mut ar = tar::Archive::new(open_reader(path, comp, Arc::default(), watch)?);
+    let cancelled = |x: io::Error| if ctx.map(|c| c.cancelled()).unwrap_or(false) { OpError::Cancelled } else { err(x) };
     let mut out = Vec::new();
-    for e in ar.entries().map_err(err)? {
-        let e = e.map_err(err)?;
+    for e in ar.entries().map_err(cancelled)? {
+        let e = e.map_err(cancelled)?;
         let h = e.header();
         let kind = h.entry_type();
         if matches!(kind, tar::EntryType::XGlobalHeader | tar::EntryType::XHeader) {
@@ -129,7 +156,9 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
     let comp = comp_for(path).unwrap_or(Comp::None);
     let total = std::fs::metadata(path)?.len().max(1);
     let counter = Arc::new(AtomicU64::new(0));
-    let mut ar = tar::Archive::new(open_reader(path, comp, counter.clone())?);
+    let name = Rc::new(RefCell::new(String::new()));
+    let watch = Watch { ctx, total, name: name.clone() };
+    let mut ar = tar::Archive::new(open_reader(path, comp, counter.clone(), Some(watch))?);
     ar.set_preserve_permissions(true);
     ar.set_preserve_mtime(true);
     ar.set_overwrite(true);
@@ -141,6 +170,7 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
         if p.is_empty() || !selected(&p, sel) {
             continue;
         }
+        name.borrow_mut().clone_from(&p);
         ctx.progress((counter.load(Ordering::Relaxed) * 100 / total) as u32, &p);
         match e.unpack_in(dest) {
             Ok(true) => {}
@@ -156,7 +186,9 @@ pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<()> {
     let comp = comp_for(path).unwrap_or(Comp::None);
     let total = std::fs::metadata(path)?.len().max(1);
     let counter = Arc::new(AtomicU64::new(0));
-    let mut ar = tar::Archive::new(open_reader(path, comp, counter.clone())?);
+    let name = Rc::new(RefCell::new(String::new()));
+    let watch = Watch { ctx, total, name: name.clone() };
+    let mut ar = tar::Archive::new(open_reader(path, comp, counter.clone(), Some(watch))?);
     for e in ar.entries().map_err(err)? {
         ctx.checkpoint()?;
         let mut e = match e {
@@ -170,6 +202,7 @@ pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<()> {
         if !selected(&normalize(&p), sel) {
             continue;
         }
+        name.borrow_mut().clone_from(&p);
         ctx.progress((counter.load(Ordering::Relaxed) * 100 / total) as u32, &p);
         if let Err(x) = io::copy(&mut e, &mut io::sink()) {
             ctx.msg(format!("{p}: {x}"));
@@ -380,7 +413,7 @@ pub fn write(ctx: &Ctx, spec: &WriteSpec) -> OpResult<()> {
         b.follow_symlinks(false);
         if exists {
             let comp = comp_for(&spec.archive).unwrap_or(spec.comp);
-            let mut ar = tar::Archive::new(open_reader(&spec.archive, comp, Arc::default())?);
+            let mut ar = tar::Archive::new(open_reader(&spec.archive, comp, Arc::default(), None)?);
             for e in ar.entries().map_err(err)? {
                 ctx.checkpoint()?;
                 let mut e = e.map_err(err)?;
