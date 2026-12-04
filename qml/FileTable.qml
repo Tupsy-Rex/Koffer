@@ -33,6 +33,7 @@ FocusScope {
     signal activated(string name)
     signal contextMenuRequested(real x, real y)
     signal dragOutRequested
+    signal expandToggled(string name)
     signal filesDropped(var urls)
     signal renameRequested(string oldName, string newName)
     signal sortRequested(int column)
@@ -60,9 +61,24 @@ FocusScope {
     function upAt(i) { return model ? model.rowIsUp(i) : false }
     function dirAt(i) { return model ? model.rowIsDir(i) : false }
 
+    // Details view tree, like Dolphin: Right opens a folder (or steps into it), Left closes it
+    // (or steps up to the folder it is in)
+    function treeKey(right) {
+        var it = list.itemAtIndex(currentIndex)
+        if (!it || it.isUp) return
+        if (right) {
+            if (it.hasChildren && !it.expanded) expandToggled(it.name)
+            else if (it.expanded) setCurrent(currentIndex + 1, 0)
+        } else if (it.expanded) {
+            expandToggled(it.name)
+        } else if (it.depth > 0) {
+            setCurrent(indexOfName(it.name.substring(0, it.name.lastIndexOf("/"))), 0)
+        }
+    }
+
     function cellText(r, c) {
         switch (c) {
-        case 0: return r.name + (r.encrypted ? "*" : "")
+        case 0: return r.label + (r.encrypted ? "*" : "")
         case 1: return r.size
         case 2: return r.packed
         case 3: return r.kind
@@ -262,8 +278,8 @@ FocusScope {
         switch (e.key) {
         case Qt.Key_Up: setCurrent(currentIndex - perRow, m); break
         case Qt.Key_Down: setCurrent(currentIndex + perRow, m); break
-        case Qt.Key_Left: if (viewMode === "details") return; setCurrent(currentIndex - perCol, m); break
-        case Qt.Key_Right: if (viewMode === "details") return; setCurrent(currentIndex + perCol, m); break
+        case Qt.Key_Left: if (viewMode === "details") { treeKey(false); break } setCurrent(currentIndex - perCol, m); break
+        case Qt.Key_Right: if (viewMode === "details") { treeKey(true); break } setCurrent(currentIndex + perCol, m); break
         case Qt.Key_PageUp: setCurrent(currentIndex - page, m); break
         case Qt.Key_PageDown: setCurrent(currentIndex + page, m); break
         case Qt.Key_Home: setCurrent(0, m); break
@@ -406,6 +422,10 @@ FocusScope {
                 required property string attrs
                 required property string iconName
                 required property bool encrypted
+                required property string label
+                required property int depth
+                required property bool hasChildren
+                required property bool expanded
                 readonly property bool isSel: ft.selCount >= 0 && ft.selected[name] === true && !isUp
                 readonly property bool isCur: index === ft.currentIndex
                 width: list.contentWidth
@@ -423,6 +443,7 @@ FocusScope {
 
                 Row {
                     height: parent.height
+                    z: 1 // above the row's MouseArea, so the expand arrow gets its clicks
                     Repeater {
                         model: ft.columns
                         delegate: Item {
@@ -430,19 +451,39 @@ FocusScope {
                             required property int modelData
                             width: ft.widths[modelData]
                             height: rowItem.height
+                            // Dolphin-style tree: an arrow opens a folder in place
+                            readonly property int indent: 4 + rowItem.depth * 16
+                            Kirigami.Icon {
+                                id: expander
+                                visible: cell.modelData === 0 && rowItem.hasChildren
+                                source: rowItem.expanded ? "go-down-symbolic" : (Qt.application.layoutDirection === Qt.RightToLeft ? "go-previous-symbolic" : "go-next-symbolic")
+                                width: 12
+                                height: 12
+                                x: cell.indent + 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: rowItem.isSel ? sys.highlightedText : sys.text
+                                opacity: expanderMa.containsMouse ? 1 : 0.7
+                                MouseArea {
+                                    id: expanderMa
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    hoverEnabled: true
+                                    onClicked: ft.expandToggled(rowItem.name)
+                                }
+                            }
                             Kirigami.Icon {
                                 id: icon
                                 visible: cell.modelData === 0
                                 source: rowItem.iconName
                                 width: 16
                                 height: 16
-                                x: 4
+                                x: rowItem.isUp ? 4 : cell.indent + 18
                                 anchors.verticalCenter: parent.verticalCenter
                                 selected: rowItem.isSel
                             }
                             Label {
                                 anchors.fill: parent
-                                anchors.leftMargin: cell.modelData === 0 ? 26 : 6
+                                anchors.leftMargin: cell.modelData === 0 ? icon.x + 22 : 6
                                 anchors.rightMargin: 6
                                 verticalAlignment: Text.AlignVCenter
                                 horizontalAlignment: (cell.modelData === 1 || cell.modelData === 2) ? Text.AlignRight : Text.AlignLeft

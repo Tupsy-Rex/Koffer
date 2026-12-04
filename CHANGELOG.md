@@ -10,6 +10,9 @@ written in Rust with Qt Quick.
 ### Browse and manage
 - Folders and archives in one file list with Details, List and Icons views, tabs, a quick
   filter, preview pane, flat view, favorites, recent archives and optional session restore.
+- Details view works like Dolphin's: arrows open folders in place (Right/Left keys too), folders
+  show how many items they hold, and Desktop, Documents, Downloads and the other user folders
+  have their own icons.
 - A Dolphin-style status box in the bottom-left corner: "7 folders, 8 files (13,9 GiB)", sizes
   in your locale.
 - Drag files and folders out of an archive onto Dolphin or the desktop: the drag starts at once

@@ -136,6 +136,10 @@ pub mod qobject {
         #[qinvokable]
         fn drag_data(self: Pin<&mut Backend>, names: &QString) -> QString;
         #[qinvokable]
+        fn toggle_expand(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn collapse_all(self: Pin<&mut Backend>);
+        #[qinvokable]
         fn dnd_self_test(self: Pin<&mut Backend>, dir: &QString) -> bool;
         #[qinvokable]
         fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
@@ -322,6 +326,10 @@ struct Row {
     packed: u64,
     mtime: i64,
     path: String,
+    /// Details view tree: nesting level, folder has entries, folder is expanded
+    depth: u32,
+    kids: bool,
+    open: bool,
 }
 
 #[derive(Clone)]
@@ -470,6 +478,9 @@ pub struct State {
     active: usize,
     /// location the quick filter was typed in; showing any other location clears it
     filter_loc: String,
+    /// folders expanded in the Details view tree (names relative to `expand_loc`)
+    expanded: std::collections::HashSet<String>,
+    expand_loc: String,
     next_tab: u64,
     /// set while a job result is applied to a tab that is not shown: no redraws
     suppress: bool,
@@ -675,6 +686,149 @@ fn type_and_icon(name: &str, is_dir: bool) -> (String, String) {
     (kind, icon)
 }
 
+/// One archive entry as a list row, shown under `name` (relative to the current folder).
+fn arc_row(idx: &Index, e: &entry::Entry, name: String) -> Row {
+    let (size, packed) = if e.is_dir { idx.dir_totals(&e.path) } else { (e.size, e.packed.unwrap_or(0)) };
+    let (t, i) = type_and_icon(entry::base(&e.path), e.is_dir);
+    Row {
+        n: name,
+        d: e.is_dir,
+        up: false,
+        s: util::group(size),
+        p: if e.packed.is_some() || e.is_dir { util::group(packed) } else { String::new() },
+        t,
+        m: util::fmt_time(e.mtime),
+        c: if e.is_dir { String::new() } else { e.crc.clone() },
+        x: e.method.clone(),
+        a: e.attrs.clone(),
+        i,
+        e: e.encrypted,
+        size,
+        packed,
+        mtime: e.mtime.unwrap_or(0),
+        path: e.path.clone(),
+        kids: e.is_dir && !idx.children(&e.path).is_empty(),
+        ..Default::default()
+    }
+}
+
+/// The entries of a folder on disk as list rows; `prefix` (relative path of `dir`, may be empty)
+/// goes in front of each name. Folders show how many items they hold, like Dolphin.
+fn fs_rows(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return rows };
+    for de in rd.flatten() {
+        let name = de.file_name().to_string_lossy().to_string();
+        if !show_hidden && name.starts_with('.') {
+            continue;
+        }
+        let path = de.path();
+        let md = match std::fs::metadata(&path).or_else(|_| std::fs::symlink_metadata(&path)) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_dir = md.is_dir();
+        let (t, mut i) = type_and_icon(&name, is_dir);
+        let mut items = 0usize;
+        if is_dir {
+            if let Some(special) = special_folder_icon(&path) {
+                i = special.to_string();
+            }
+            items = std::fs::read_dir(&path).map(|rd| rd.flatten().filter(|d| show_hidden || !d.file_name().to_string_lossy().starts_with('.')).count()).unwrap_or(0);
+        }
+        rows.push(Row {
+            n: if prefix.is_empty() { name } else { format!("{prefix}/{name}") },
+            d: is_dir,
+            up: false,
+            s: if is_dir { plural(items, "item", "items") } else { util::group(md.len()) },
+            p: String::new(),
+            t,
+            m: util::fmt_time(util::mtime_of(&md)),
+            i,
+            size: if is_dir { 0 } else { md.len() },
+            mtime: util::mtime_of(&md).unwrap_or(0),
+            path: path.to_string_lossy().to_string(),
+            kids: items > 0,
+            ..Default::default()
+        });
+    }
+    rows
+}
+
+/// Dolphin's icons for the home folder and the XDG user folders (Desktop, Documents, ...).
+fn special_folder_icon(path: &Path) -> Option<&'static str> {
+    static DIRS: OnceLock<Vec<(PathBuf, &'static str)>> = OnceLock::new();
+    let dirs = DIRS.get_or_init(|| {
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        let defaults = [
+            ("DESKTOP", "Desktop", "user-desktop"),
+            ("DOCUMENTS", "Documents", "folder-documents"),
+            ("DOWNLOAD", "Downloads", "folder-download"),
+            ("MUSIC", "Music", "folder-music"),
+            ("PICTURES", "Pictures", "folder-pictures"),
+            ("PUBLICSHARE", "Public", "folder-public"),
+            ("TEMPLATES", "Templates", "folder-templates"),
+            ("VIDEOS", "Videos", "folder-videos"),
+        ];
+        let cfg = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".config"));
+        let text = std::fs::read_to_string(cfg.join("user-dirs.dirs")).unwrap_or_default();
+        let mut v = vec![(home.clone(), "user-home")];
+        for (key, fallback, icon) in defaults {
+            let set = text.lines().find_map(|l| l.trim().strip_prefix(&format!("XDG_{key}_DIR=")).map(|p| p.trim_matches('"').replace("$HOME", &home.to_string_lossy())));
+            let p = set.map(PathBuf::from).unwrap_or_else(|| home.join(fallback));
+            if p != home {
+                v.push((p, icon));
+            }
+        }
+        v
+    });
+    dirs.iter().find(|(p, _)| p == path).map(|(_, i)| *i)
+}
+
+/// Sort: ".." first, folders before files, then by column.
+fn sort_rows(rows: &mut [Row], col: i32, asc: bool) {
+    rows.sort_by(|a, b| {
+        use std::cmp::Ordering as O;
+        if a.up != b.up {
+            return if a.up { O::Less } else { O::Greater };
+        }
+        if a.d != b.d {
+            return if a.d { O::Less } else { O::Greater };
+        }
+        let by_name = || {
+            let (x, y) = (a.n.to_lowercase(), b.n.to_lowercase());
+            natural_cmp(&x, &y)
+        };
+        let o = match col {
+            1 => a.size.cmp(&b.size).then_with(by_name),
+            2 => a.packed.cmp(&b.packed).then_with(by_name),
+            3 => a.t.to_lowercase().cmp(&b.t.to_lowercase()).then_with(by_name),
+            4 => a.mtime.cmp(&b.mtime).then_with(by_name),
+            5 => a.c.cmp(&b.c).then_with(by_name),
+            _ => by_name(),
+        };
+        if asc { o } else { o.reverse() }
+    });
+}
+
+/// Puts the (sorted) entries of each expanded folder right below it, recursively.
+fn expand_rows(rows: Vec<Row>, depth: u32, expanded: &std::collections::HashSet<String>, list: &dyn Fn(&str) -> Vec<Row>, col: i32, asc: bool) -> Vec<Row> {
+    let mut out = Vec::with_capacity(rows.len());
+    for mut r in rows {
+        r.depth = depth;
+        let open = r.d && !r.up && r.kids && expanded.contains(&r.n);
+        r.open = open;
+        let name = r.n.clone();
+        out.push(r);
+        if open && depth < 64 {
+            let mut kids = list(&name);
+            sort_rows(&mut kids, col, asc);
+            out.extend(expand_rows(kids, depth + 1, expanded, list, col, asc));
+        }
+    }
+    out
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", util::group(n as u64), if n == 1 { one } else { many })
 }
@@ -771,39 +925,20 @@ impl qobject::Backend {
         if let Some(lv) = self.top() {
             let idx: &Index = &lv.arc.index;
             rows.push(Row { n: "..".into(), d: true, up: true, i: "go-up".into(), ..Default::default() });
-            let items: Vec<&entry::Entry> = if flat {
+            let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
+            let entries: Vec<&entry::Entry> = if flat {
                 idx.entries.iter().filter(|e| !e.is_dir && entry::is_under(&e.path, &lv.dir)).collect()
             } else {
                 idx.children(&lv.dir).iter().map(|&i| &idx.entries[i]).collect()
             };
-            let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
-            for e in items {
+            for e in entries {
                 let name = if flat {
                     if lv.dir.is_empty() { e.path.clone() } else { e.path[lv.dir.len() + 1..].to_string() }
                 } else {
                     entry::base(&e.path).to_string()
                 };
-                let (size, packed) = if e.is_dir { idx.dir_totals(&e.path) } else { (e.size, e.packed.unwrap_or(0)) };
-                let (t, i) = type_and_icon(entry::base(&e.path), e.is_dir);
                 if e.is_dir { nd += 1 } else { nf += 1; nb += e.size }
-                rows.push(Row {
-                    n: name,
-                    d: e.is_dir,
-                    up: false,
-                    s: util::group(size),
-                    p: if e.packed.is_some() || e.is_dir { util::group(packed) } else { String::new() },
-                    t,
-                    m: util::fmt_time(e.mtime),
-                    c: if e.is_dir { String::new() } else { e.crc.clone() },
-                    x: e.method.clone(),
-                    a: e.attrs.clone(),
-                    i,
-                    e: e.encrypted,
-                    size,
-                    packed,
-                    mtime: e.mtime.unwrap_or(0),
-                    path: e.path.clone(),
-                });
+                rows.push(arc_row(idx, e, name));
             }
             location = if lv.dir.is_empty() { lv.display.clone() } else { format!("{}/{}", lv.display, lv.dir) };
             title = format!("{} - Koffer", lv.arc.name());
@@ -821,39 +956,9 @@ impl qobject::Backend {
                 rows.push(Row { n: "..".into(), d: true, up: true, i: "go-up".into(), ..Default::default() });
             }
             let (mut nd, mut nf, mut nb) = (0usize, 0usize, 0u64);
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for de in rd.flatten() {
-                    let name = de.file_name().to_string_lossy().to_string();
-                    if !show_hidden && name.starts_with('.') {
-                        continue;
-                    }
-                    let path = de.path();
-                    let md = match std::fs::metadata(&path).or_else(|_| std::fs::symlink_metadata(&path)) {
-                        Ok(m) => m,
-                        Err(_) => continue,
-                    };
-                    let is_dir = md.is_dir();
-                    let (t, i) = type_and_icon(&name, is_dir);
-                    if is_dir { nd += 1 } else { nf += 1; nb += md.len() }
-                    rows.push(Row {
-                        n: name,
-                        d: is_dir,
-                        up: false,
-                        s: if is_dir { String::new() } else { util::group(md.len()) },
-                        p: String::new(),
-                        t,
-                        m: util::fmt_time(util::mtime_of(&md)),
-                        c: String::new(),
-                        x: String::new(),
-                        a: String::new(),
-                        i,
-                        e: false,
-                        size: if is_dir { 0 } else { md.len() },
-                        packed: 0,
-                        mtime: util::mtime_of(&md).unwrap_or(0),
-                        path: path.to_string_lossy().to_string(),
-                    });
-                }
+            for r in fs_rows(&dir, "", show_hidden) {
+                if r.d { nd += 1 } else { nf += 1; nb += r.size }
+                rows.push(r);
             }
             location = dir.to_string_lossy().to_string();
             let dname = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
@@ -882,28 +987,27 @@ impl qobject::Backend {
         // sort: ".." first, folders before files, then by column
         let col = *self.sort_column();
         let asc = *self.sort_ascending();
-        rows.sort_by(|a, b| {
-            use std::cmp::Ordering as O;
-            if a.up != b.up {
-                return if a.up { O::Less } else { O::Greater };
-            }
-            if a.d != b.d {
-                return if a.d { O::Less } else { O::Greater };
-            }
-            let by_name = || {
-                let (x, y) = (a.n.to_lowercase(), b.n.to_lowercase());
-                natural_cmp(&x, &y)
+        sort_rows(&mut rows, col, asc);
+        // Details view tree: expanded folders show their entries right below them
+        if self.rust().st.expand_loc != location {
+            let st = self.as_mut().st();
+            st.expanded.clear();
+            st.expand_loc = location.clone();
+        }
+        if !flat && filter.is_empty() && !self.rust().st.expanded.is_empty() {
+            let expanded = self.rust().st.expanded.clone();
+            let list = |rel: &str| -> Vec<Row> {
+                match self.top() {
+                    Some(lv) => {
+                        let idx = &lv.arc.index;
+                        let dir = if lv.dir.is_empty() { rel.to_string() } else { format!("{}/{rel}", lv.dir) };
+                        idx.children(&dir).iter().map(|&i| &idx.entries[i]).map(|e| arc_row(idx, e, format!("{rel}/{}", entry::base(&e.path)))).collect()
+                    }
+                    None => fs_rows(&self.rust().st.fs_dir.join(rel), rel, show_hidden),
+                }
             };
-            let o = match col {
-                1 => a.size.cmp(&b.size).then_with(by_name),
-                2 => a.packed.cmp(&b.packed).then_with(by_name),
-                3 => a.t.to_lowercase().cmp(&b.t.to_lowercase()).then_with(by_name),
-                4 => a.mtime.cmp(&b.mtime).then_with(by_name),
-                5 => a.c.cmp(&b.c).then_with(by_name),
-                _ => by_name(),
-            };
-            if asc { o } else { o.reverse() }
-        });
+            rows = expand_rows(rows, 0, &expanded, &list, col, asc);
+        }
         let in_archive = self.top().is_some();
         let t_sorted = t_start.elapsed();
         let n = rows.len() as i32;
@@ -1368,6 +1472,10 @@ impl qobject::Backend {
             // with KOFFER_SCREENSHOT=file.png the window is saved there just before quitting
             if let Ok(shot) = std::env::var("KOFFER_SCREENSHOT") {
                 req["screenshot"] = json!(shot);
+            }
+            // and KOFFER_EXPAND=a,b/c opens those folders in the Details view tree first
+            if let Ok(exp) = std::env::var("KOFFER_EXPAND") {
+                req["expand"] = json!(exp.split(',').filter(|x| !x.is_empty()).collect::<Vec<_>>());
             }
         }
         // opt-in session restore: only for a plain launch, and only locations that still exist
@@ -2177,6 +2285,26 @@ impl qobject::Backend {
         q(json!({"text/uri-list": urls.join("\r\n") + "\r\n"}).to_string())
     }
 
+    /// Details view tree: opens or closes a folder in place (closing also closes everything in it).
+    pub fn toggle_expand(mut self: Pin<&mut Self>, name: &QString) {
+        let n = name.to_string();
+        let st = self.as_mut().st();
+        if st.expanded.contains(&n) {
+            let inside = format!("{n}/");
+            st.expanded.retain(|e| e != &n && !e.starts_with(&inside));
+        } else {
+            st.expanded.insert(n);
+        }
+        self.rebuild();
+    }
+
+    pub fn collapse_all(mut self: Pin<&mut Self>) {
+        if !self.rust().st.expanded.is_empty() {
+            self.as_mut().st().expanded.clear();
+            self.rebuild();
+        }
+    }
+
     /// Self-test: drops the drag that `drag_data` prepared on `dir`, through a real D-Bus call to
     /// ourselves, the same call Dolphin makes.
     pub fn dnd_self_test(self: Pin<&mut Self>, dir: &QString) -> bool {
@@ -2856,7 +2984,7 @@ impl qobject::Backend {
 
 // ---------- list model ----------
 
-const ROLES: [&str; 12] = ["name", "isDir", "isUp", "size", "packed", "kind", "modified", "crc", "method", "attrs", "iconName", "encrypted"];
+const ROLES: [&str; 16] = ["name", "isDir", "isUp", "size", "packed", "kind", "modified", "crc", "method", "attrs", "iconName", "encrypted", "label", "depth", "hasChildren", "expanded"];
 const ROLE_BASE: i32 = 0x0100; // Qt::UserRole
 
 impl qobject::Backend {
@@ -2880,6 +3008,10 @@ impl qobject::Backend {
             9 => s(&r.a),
             10 => s(&r.i),
             11 => QVariant::from(&r.e),
+            12 => s(if r.depth > 0 { r.n.rsplit('/').next().unwrap_or(&r.n) } else { &r.n }),
+            13 => QVariant::from(&(r.depth as i32)),
+            14 => QVariant::from(&r.kids),
+            15 => QVariant::from(&r.open),
             _ => QVariant::default(),
         }
     }

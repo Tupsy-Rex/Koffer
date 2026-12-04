@@ -315,6 +315,7 @@ ApplicationWindow {
     Action { id: actViewList; text: qsTr("&List"); shortcut: "Ctrl+2"; checkable: true; checked: table.viewMode === "list"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("list") }
     Action { id: actViewIcons; text: qsTr("&Icons"); shortcut: "Ctrl+3"; checkable: true; checked: table.viewMode === "icons"; ActionGroup.group: viewGroup; onTriggered: root.setViewMode("icons") }
     function setViewMode(m) {
+        if (m !== "details") backend.collapseAll() // only the Details view shows the tree
         table.viewMode = m
         backend.saveSettings(JSON.stringify({ viewMode: m }))
         table.view().positionViewAtIndex(table.currentIndex, ListView.Contain)
@@ -623,6 +624,14 @@ ApplicationWindow {
             onGroupKey: (k) => root.selectGroup(k)
             onFilterKey: { filterField.forceActiveFocus(); filterField.selectAll() }
             onContextMenuRequested: (x, y) => contextMenu.popup(table, x, y)
+            onExpandToggled: (name) => {
+                // the model is rebuilt: keep the scroll position and the current row where they were
+                var y = table.view().contentY
+                var cur = table.currentIndex
+                backend.toggleExpand(name)
+                table.view().contentY = y
+                table.currentIndex = Math.min(cur, table.count - 1) // the selection is kept by name
+            }
             onDragOutRequested: table.beginDrag(root.parseOr(backend.dragData(JSON.stringify(table.targetNames())), {}))
             onFilesDropped: (urls) => {
                 var paths = root.parseOr(backend.urlPaths(JSON.stringify(urls)), [])
@@ -1028,6 +1037,7 @@ ApplicationWindow {
         } else if (root.headless) {
             Qt.quit()
         }
+        for (var x = 0; s.expand && x < s.expand.length; x++) backend.toggleExpand(s.expand[x])
         if (s.exitAfterMs) exitTimer.start()
         refreshUndo()
         refreshFavorites()
@@ -1176,6 +1186,17 @@ ApplicationWindow {
                     check(JSON.stringify(table.targetNames()) === '["docs"]', "clicking a row selects exactly it")
                     check(backend.selectionText(JSON.stringify(table.selectedNames())) === "docs", "status bar shows the selected item's name: " + backend.selectionText(JSON.stringify(table.selectedNames())))
                     check(/^\d+ folders?, \d+ files \(.+\)$/.test(backend.totalText), "status bar totals read like Dolphin: " + backend.totalText)
+                    return true
+                },
+                function () {
+                    // Details view tree: the arrow opens a folder in place, like Dolphin
+                    backend.toggleExpand("docs")
+                    var i = table.indexOfName("docs/sub")
+                    var it = table.delegateItem(i)
+                    check(i === table.indexOfName("docs") + 1 && it !== null && it.label === "sub" && it.depth === 1, "opening docs shows docs/sub right below it, indented")
+                    check(table.delegateItem(table.indexOfName("docs")).expanded && table.indexOfName("docs/readme.txt") > i, "docs is marked open and lists its files after its folders")
+                    backend.toggleExpand("docs")
+                    check(table.indexOfName("docs/sub") < 0, "closing docs hides its entries again")
                     return true
                 },
                 function () {
