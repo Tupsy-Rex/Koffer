@@ -1,7 +1,10 @@
 pub mod entry;
 pub mod arcpipe;
 pub mod bcm;
+pub mod delta;
+pub mod dispack;
 pub mod freearc;
+pub mod lollypop;
 pub mod msc;
 pub mod srep;
 pub mod tak;

@@ -39,10 +39,12 @@ In Dolphin, right-click an archive and use the **Koffer** submenu.
 
 **Game repacks (FreeArc).** The `.bin` parts of repacks such as FitGirl's are FreeArc archives;
 Koffer opens them and shows every file. It extracts parts packed with srep, msc (game audio),
-bcm, LZMA or nothing at all, using its own decoders, without running anything from the repack.
+bcm, delta, dispack, lollypop, LZMA or nothing at all, using its own decoders, without running
+anything from the repack. Lollypop support is new and partial: parts that use its record coders
+for structured data stop with a message saying so.
 Before extracting, it checks each part against the MD5 list in the repack's `MD5` folder: a part
 that does not match is an unfinished or damaged download, so let your torrent program recheck it.
-Some methods (lolz, lollypop, magic2, xt) were never published, so no program other than the
+Some methods (lolz, magic2, xt) were never published, so no program other than the
 repack's own installer can unpack them; Koffer names them and leaves those files out.
 
 ## Creating archives

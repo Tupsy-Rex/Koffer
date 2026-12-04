@@ -1,11 +1,14 @@
 //! Streaming decoding of FreeArc solid blocks packed with repack method chains, such as
-//! "srep:m5f+msc:tak=9+4x4:b64mb:bcm". Methods are listed in the order they were applied, so
-//! decoding runs right to left: 4x4/bcm, then msc, then srep.
+//! "srep:m5f+msc:tak=9+4x4:b64mb:bcm" or "srep:m3f:l256+dispack070+delta+lollypop". Methods are
+//! listed in the order they were applied, so decoding runs right to left.
 //!
 //! Blocks can be many gigabytes, so nothing is held in memory whole: the output goes straight
 //! into the destination files (`Solid`), and SREP reads its matches back from them.
 
 use super::bcm;
+use super::delta::DeltaReader;
+use super::dispack::DispackReader;
+use super::lollypop::LollypopReader;
 use super::job::{Ctx, OpError, OpResult};
 use super::msc::MscReader;
 use super::srep::{self, History};
@@ -22,6 +25,9 @@ pub enum Stage {
     Bcm,
     Bcm4x4,
     Msc,
+    Lollypop,
+    Delta,
+    Dispack,
     Srep,
 }
 
@@ -47,6 +53,9 @@ pub fn plan(method: &str) -> Result<Vec<Stage>, Vec<String>> {
                 }
             },
             "msc" => Some(Stage::Msc),
+            "lollypop" => Some(Stage::Lollypop),
+            "delta" => Some(Stage::Delta),
+            "dispack" | "dispack070" => Some(Stage::Dispack),
             // SREP reads back its own output, so it has to be the last step of decoding
             "srep" if i == 0 => Some(Stage::Srep),
             _ => {
@@ -327,6 +336,9 @@ pub fn decode_block(stages: &[Stage], input: impl Read + Send, total: u64, out: 
             }
             Stage::Bcm4x4 => Box::new(std::io::BufReader::with_capacity(1 << 20, Bcm4x4Reader::new(r))),
             Stage::Msc => Box::new(std::io::BufReader::with_capacity(1 << 20, MscReader::new(r, &super::tak::decode))),
+            Stage::Lollypop => Box::new(std::io::BufReader::with_capacity(1 << 20, LollypopReader::new(r))),
+            Stage::Delta => Box::new(std::io::BufReader::with_capacity(1 << 20, DeltaReader::new(r))),
+            Stage::Dispack => Box::new(std::io::BufReader::with_capacity(1 << 20, DispackReader::new(r))),
             Stage::Srep => {
                 srep_last = true;
                 r
@@ -502,7 +514,11 @@ mod tests {
     fn plans_repack_chains() {
         assert_eq!(plan("srep:m5f+msc:raw=1:tak=9+4x4:b64mb:bcm"), Ok(vec![Stage::Bcm4x4, Stage::Msc, Stage::Srep]));
         assert_eq!(plan("storing"), Ok(vec![Stage::Store]));
-        assert_eq!(plan("srep+lollypop:d1024"), Err(vec!["lollypop".to_string()]));
+        assert_eq!(
+            plan("srep:m3f:l256+dispack070+delta+lollypop:d1024:al1"),
+            Ok(vec![Stage::Lollypop, Stage::Delta, Stage::Dispack, Stage::Srep])
+        );
+        assert_eq!(plan("srep+magic2:d64m"), Err(vec!["magic2".to_string()]));
         assert_eq!(plan("srep+lzma"), Err(vec!["lzma".to_string()]));
         assert_eq!(plan("msc+srep"), Err(vec!["srep".to_string()]));
     }
