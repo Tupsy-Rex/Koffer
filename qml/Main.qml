@@ -91,7 +91,7 @@ ApplicationWindow {
     // Selected archives in folder mode (null + message when there are none).
     function selectedArchives() {
         var names = table.targetNames(), archives = []
-        for (var i = 0; i < names.length; i++) if (backend.isArchiveName(names[i])) archives.push(names[i])
+        for (var i = 0; i < names.length; i++) if (backend.canOpenInside(names[i])) archives.push(names[i])
         if (archives.length === 0) {
             messages.showText("Koffer", qsTr("Select one or more archives to extract."), false)
             return null
@@ -260,6 +260,13 @@ ApplicationWindow {
     Action { id: actWizard; text: qsTr("&Wizard"); icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: wizard.start() }
     Action { id: actInfo; text: qsTr("&Info"); icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
     Action { id: actRepair; text: qsTr("&Repair"); icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
+    Action {
+        id: actOpenInside
+        text: qsTr("&Open inside")
+        icon.name: "archive-extract"
+        shortcut: "Ctrl+PgDown"
+        onTriggered: if (table.currentName() !== "" && table.currentName() !== "..") backend.openInside(table.currentName())
+    }
     Action { id: actUp; text: qsTr("Up one level"); icon.name: "go-up"; shortcut: "Alt+Up"; onTriggered: backend.goUp() }
     Action { id: actRefresh; text: qsTr("&Refresh"); icon.name: "view-refresh"; shortcut: "F5"; onTriggered: backend.refresh() }
     Action { id: actOpen; text: qsTr("&Open archive..."); icon.name: "document-open"; shortcut: "Ctrl+O"; onTriggered: openArchivePicker.open() }
@@ -383,6 +390,7 @@ ApplicationWindow {
             MenuItem { action: actExtract; text: qsTr("Extract to the specified folder") }
             MenuItem { action: actTest; text: qsTr("Test archived files") }
             MenuItem { action: actView; text: qsTr("View file") }
+            MenuItem { action: actOpenInside; text: qsTr("Open file as archive") }
             MenuItem { action: actDelete; text: qsTr("Delete files") }
             MenuItem { action: actRename; text: qsTr("Rename file") }
             MenuSeparator {}
@@ -821,6 +829,12 @@ ApplicationWindow {
     Menu {
         id: contextMenu
         MenuItem { action: actView; text: qsTr("View file") }
+        MenuItem {
+            // disk images, installers, packages and documents are archives inside
+            action: actOpenInside
+            visible: !table.dirAt(table.currentIndex) && backend.canOpenInside(table.currentName())
+            height: visible ? implicitHeight : 0
+        }
         MenuItem { action: actDelete; text: backend.inArchive ? "Delete files" : "Move to trash" }
         MenuItem { action: actRename; text: qsTr("Rename") }
         MenuSeparator {}
@@ -1233,6 +1247,20 @@ ApplicationWindow {
                     return true
                 },
                 function () {
+                    // universal opener: a document opens in its app on double-click, but
+                    // Open inside (Ctrl+PgDn) shows what it is made of
+                    check(backend.canOpenInside("report.odt") && !backend.isArchiveName("report.odt"), "an .odt can be opened inside but is not treated as a plain archive")
+                    backend.openInside("report.odt")
+                    return true
+                },
+                function () {
+                    if (!backend.inArchive || backend.busy) return false
+                    check(table.indexOfName("content.xml") >= 0 && !backend.writable, "Open inside shows the document's parts, read-only")
+                    backend.goUp()
+                    return true
+                },
+                function () {
+                    if (backend.inArchive || backend.location !== dir) return false
                     backend.applyFilter("*.7z")
                     check(table.count === 2 && table.indexOfName("demo.7z") === 1, "filter *.7z shows only demo.7z (" + backend.totalText + ")")
                     backend.applyFilter("DOC")

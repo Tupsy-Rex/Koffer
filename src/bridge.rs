@@ -91,6 +91,10 @@ pub mod qobject {
         #[qinvokable]
         fn activate(self: Pin<&mut Backend>, name: &QString) -> QString;
         #[qinvokable]
+        fn open_inside(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn can_open_inside(self: &Backend, name: &QString) -> bool;
+        #[qinvokable]
         fn go_up(self: Pin<&mut Backend>);
         #[qinvokable]
         fn refresh(self: Pin<&mut Backend>);
@@ -778,7 +782,7 @@ fn fs_rows(dir: &Path, prefix: &str, show_hidden: bool) -> Vec<Row> {
             mtime: util::mtime_of(&md).unwrap_or(0),
             path: path.to_string_lossy().to_string(),
             // archives open in place too
-            kids: items > 0 || (!is_dir && util::looks_like_archive(&path.to_string_lossy())),
+            kids: items > 0 || (!is_dir && util::openable_inside(&path.to_string_lossy())),
             ..Default::default()
         });
     }
@@ -823,7 +827,7 @@ fn tree_archive(fs_dir: &Path, rel: &str) -> Option<(PathBuf, String)> {
     for (i, part) in parts.iter().enumerate() {
         acc.push(part);
         if acc.is_file() {
-            return util::looks_like_archive(part).then(|| (acc.clone(), parts[i + 1..].join("/")));
+            return util::openable_inside(part).then(|| (acc.clone(), parts[i + 1..].join("/")));
         }
         if !acc.is_dir() {
             return None;
@@ -1684,23 +1688,8 @@ impl qobject::Backend {
                 return q("{}");
             }
             if util::looks_like_archive(&name) {
-                // nested archive: extract to temp and open it on top of the stack
-                let mut arc = lv.arc.clone();
-                let display = format!("{}/{}", lv.display, path);
-                return {
-                    let p2 = path.clone();
-                    self.spawn_job("open", "Opening archive".into(), format!("Reading {name}"), move |ctx| {
-                        let tmp = match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&p2)) {
-                            Ok(t) => t,
-                            Err(e) => return fail(e),
-                        };
-                        match ops::open(ctx, &tmp.join(&p2)) {
-                            Ok(a) => Outcome { ok: true, open: Some((a, display, String::new(), true, vec![])), password: arc.password, ..Default::default() },
-                            Err(e) => fail(e),
-                        }
-                    });
-                    q("{}")
-                };
+                self.open_inside(&q(&name));
+                return q("{}");
             }
             self.start_open_external(&q(&name));
             return q("{}");
@@ -1724,6 +1713,51 @@ impl qobject::Backend {
             return q("{}");
         }
         q(json!({"action": "external", "url": file_url(&p)}).to_string())
+    }
+
+    /// Opens a file as an archive, whatever its type (WinRAR's Ctrl+PgDn): disk images,
+    /// installers, packages, Office documents, AppImages. Inside an archive it opens nested.
+    pub fn open_inside(self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if name == ".." {
+            return;
+        }
+        if let Some(lv) = self.top() {
+            let path = self.arc_path_of(&name);
+            if lv.arc.index.is_dir(&path) {
+                self.activate(&q(&name));
+                return;
+            }
+            {
+                // nested archive: extract to temp and open it on top of the stack
+                let mut arc = lv.arc.clone();
+                let display = format!("{}/{}", lv.display, path);
+                let p2 = path.clone();
+                let label = entry::base(&path).to_string();
+                self.spawn_job("open", "Opening archive".into(), format!("Reading {label}"), move |ctx| {
+                    let tmp = match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&p2)) {
+                        Ok(t) => t,
+                        Err(e) => return fail(e),
+                    };
+                    match ops::open(ctx, &tmp.join(&p2)) {
+                        Ok(a) => Outcome { ok: true, open: Some((a, display, String::new(), true, vec![])), password: arc.password, ..Default::default() },
+                        Err(e) => fail(e),
+                    }
+                });
+            }
+            return;
+        }
+        if self.tree_inner(&name).is_some() {
+            self.activate(&q(&name));
+            return;
+        }
+        let p = self.resolve_fs(&name);
+        if p.is_dir() {
+            self.set_fs_dir(p, vec![]);
+        } else if p.is_file() {
+            let display = p.to_string_lossy().to_string();
+            self.open_archive(p, display, String::new(), false, vec![]);
+        }
     }
 
     pub fn go_up(mut self: Pin<&mut Self>) {
@@ -2586,7 +2620,7 @@ impl qobject::Backend {
         let left_arc: Option<(Opened, String)> = self.top().map(|lv| (lv.arc.clone(), lv.dir.clone()));
         let left_path = if left_arc.is_none() {
             match names.first() {
-                Some(n) if names.len() == 1 && util::looks_like_archive(n) => Some(self.resolve_fs(n)),
+                Some(n) if names.len() == 1 && util::openable_inside(n) => Some(self.resolve_fs(n)),
                 _ => {
                     self.as_mut().error(q("Open an archive, or select one archive, to compare it."));
                     return;
@@ -2632,7 +2666,7 @@ impl qobject::Backend {
         let sources: Vec<PathBuf> = match self.top() {
             Some(lv) if !lv.arc.path.starts_with(util::temp_root()) => vec![lv.arc.path.clone()],
             Some(_) => vec![],
-            None => names_of(names).iter().filter(|n| util::looks_like_archive(n)).map(|n| self.resolve_fs(n)).collect(),
+            None => names_of(names).iter().filter(|n| util::openable_inside(n)).map(|n| self.resolve_fs(n)).collect(),
         };
         if sources.is_empty() {
             self.as_mut().error(q("Select one or more archives to convert."));
@@ -3154,6 +3188,10 @@ impl qobject::Backend {
 
     pub fn wallet_ok(&self) -> bool {
         qobject::wallet_available()
+    }
+
+    pub fn can_open_inside(&self, name: &QString) -> bool {
+        util::openable_inside(&name.to_string())
     }
 
     pub fn is_archive_name(&self, name: &QString) -> bool {

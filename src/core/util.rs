@@ -137,8 +137,24 @@ pub fn looks_like_archive(name: &str) -> bool {
         ".tgz", ".tbz2", ".tbz", ".txz", ".tzst", ".7z", ".zip", ".tar", ".gz", ".bz2", ".xz", ".zst", ".cab",
         ".iso", ".jar", ".wim", ".cpio", ".arj", ".lzh", ".lha", ".z", ".lzma", ".apk", ".war", ".xpi", ".deb",
         ".rpm", ".squashfs",
+        // disk images, installers and app packages: containers people open to look inside
+        ".img", ".dmg", ".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow", ".qcow2", ".swm", ".esd", ".msi", ".msp", ".msm",
+        ".udf", ".xar", ".chm", ".cramfs", ".ipa", ".appx", ".appxbundle", ".msix", ".msixbundle", ".xapk", ".apks",
+        ".nupkg", ".whl", ".vsix", ".ova", ".udeb",
     ];
     OPEN.iter().any(|e| lower.ends_with(e))
+}
+
+/// Files that are archives inside but normally opened another way (programs, documents, comics,
+/// AppImages): double-click runs or shows them; the tree arrow and "Open inside" browse them.
+pub fn openable_inside(name: &str) -> bool {
+    const INSIDE: &[&str] = &[
+        ".exe", ".dll", ".sys", ".docx", ".docm", ".dotx", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp",
+        ".odg", ".odf", ".ott", ".epub", ".doc", ".xls", ".ppt", ".appimage", ".cbz", ".cbr", ".cb7", ".kmz", ".3mf",
+        ".ora", ".kra", ".xps", ".oxps", ".vsdx", ".pages", ".key", ".numbers", ".sketch", ".xmind",
+    ];
+    let lower = name.to_lowercase();
+    looks_like_archive(name) || INSIDE.iter().any(|e| lower.ends_with(e))
 }
 
 /// "dir/name.ext" -> "dir/name(1).ext" when the path already exists.

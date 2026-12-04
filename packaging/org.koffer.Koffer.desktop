@@ -7,5 +7,5 @@ Exec=koffer %F
 Icon=org.koffer.Koffer
 Terminal=false
 Categories=Qt;KDE;Utility;Archiving;Compression;
-MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/x-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-cd-image;application/vnd.ms-cab-compressed;application/java-archive;application/x-cpio;application/x-arj;application/x-lzh-compressed;
+MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/x-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/gzip;application/x-cd-image;application/vnd.ms-cab-compressed;application/java-archive;application/x-cpio;application/x-arj;application/x-lzh-compressed;application/vnd.debian.binary-package;application/x-rpm;application/x-msi;application/x-apple-diskimage;application/vnd.android.package-archive;application/x-raw-disk-image;application/x-ms-wim;application/x-virtualbox-vdi;application/x-virtualbox-vhd;application/x-virtualbox-vmdk;application/x-qemu-disk;
 Keywords=archive;zip;rar;7z;tar;extract;compress;

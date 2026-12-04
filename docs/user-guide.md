@@ -8,6 +8,11 @@ see its shortcut.
 
 - **Open an archive** by double-clicking it, dropping it on the window, or with **Ctrl+O**.
   Archives inside archives open the same way.
+- **Look inside almost anything:** disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2), installers and
+  packages (MSI, DEB, RPM, APK, AppX) open like archives. Programs, Office documents, EPUBs,
+  comics and AppImages still open in their own app on double-click; use **Open inside
+  (Ctrl+PgDn)** or the arrow in the Details view to see what they are made of. These are
+  read-only.
 - **Go up** with **Backspace**, the **Up** button, or by double-clicking **..**.
 - **Type a path** in the path bar and press Enter. Paths inside archives work too, for example
   `~/Downloads/photos.zip/2024`.

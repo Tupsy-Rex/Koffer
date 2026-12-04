@@ -21,6 +21,8 @@ mkdir -p "$DIR/riskysrc"
 printf '[Desktop Entry]\nType=Application\nExec=true\n' > "$DIR/riskysrc/Invoice.pdf.desktop"
 (cd "$DIR/riskysrc" && 7z a -bso0 -bsp0 ../risky.zip Invoice.pdf.desktop)
 rm -rf "$DIR/riskysrc"
+# a document that is a ZIP inside, for "Open inside" (Ctrl+PgDn)
+python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("mimetype", "application/vnd.oasis.opendocument.text"); z.writestr("content.xml", "<doc/>"); z.close()' "$DIR/report.odt"
 LOG="$DIR/log.txt"
 status=0
 QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \

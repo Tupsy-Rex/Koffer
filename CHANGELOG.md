@@ -18,6 +18,9 @@ written in Rust with Qt Quick.
 - Progress lives in Plasma's job notification: percent, current file, time spent and left, and
   working Pause/Resume/Cancel buttons; the separate progress window only appears without it.
   Pause and Cancel now also act in the middle of one huge file in .tar archives.
+- Universal opener: disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2, WIM), installers and packages
+  (MSI, DEB, RPM, APK, AppX, MSIX) open like archives; programs, Office files, EPUBs, comics and
+  AppImages can be opened inside with Ctrl+PgDn or the tree arrow, and extracted from.
 - A Dolphin-style status box in the bottom-left corner: "7 folders, 8 files (13,9 GiB)", sizes
   in your locale.
 - Drag files and folders out of an archive onto Dolphin or the desktop: the drag starts at once
