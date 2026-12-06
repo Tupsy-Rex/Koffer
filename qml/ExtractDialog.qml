@@ -62,7 +62,7 @@ DialogWindow {
                 Layout.preferredWidth: 330
                 Layout.fillHeight: true
                 spacing: 8
-                Label { text: qsTr("&Destination path (will be created if it does not exist)") }
+                MnemonicLabel { label: qsTr("&Destination path (will be created if it does not exist)"); buddy: dest }
                 ComboBox {
                     id: dest
                     Layout.fillWidth: true

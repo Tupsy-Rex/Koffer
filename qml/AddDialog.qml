@@ -145,7 +145,7 @@ DialogWindow {
             spacing: 8
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: qsTr("Pro&file") }
+                MnemonicLabel { label: qsTr("Pro&file"); buddy: profileBox }
                 ComboBox {
                     id: profileBox
                     Layout.fillWidth: true
@@ -200,16 +200,16 @@ DialogWindow {
                     GridLayout {
                         columns: 2
                         Layout.fillWidth: true
-                        Label { text: qsTr("Compression &method") }
+                        MnemonicLabel { label: qsTr("Compression &method"); buddy: method }
                         ComboBox { id: method; Layout.fillWidth: true; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"] }
-                        Label { text: qsTr("&Dictionary size") }
+                        MnemonicLabel { label: qsTr("&Dictionary size"); buddy: dict }
                         ComboBox {
                             id: dict
                             Layout.fillWidth: true
                             enabled: dlg.fmt.dict
                             model: ["Default", "256 KB", "1 MB", "4 MB", "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1024 MB"]
                         }
-                        Label { text: qsTr("Split to &volumes, size") }
+                        MnemonicLabel { label: qsTr("Split to &volumes, size"); buddy: volume }
                         ComboBox {
                             id: volume
                             Layout.fillWidth: true
@@ -217,7 +217,7 @@ DialogWindow {
                             enabled: dlg.fmt.volumes
                             model: ["", "1,457,664 - 3.5\"", "98,078k - ZIP-100", "650M - CD", "700M - CD", "4092M - FAT32", "4481M - DVD+R", "8128M - DVD+R DL", "23841M - BD-R"]
                         }
-                        Label { text: qsTr("&Update mode") }
+                        MnemonicLabel { label: qsTr("&Update mode"); buddy: update }
                         ComboBox {
                             id: update
                             Layout.fillWidth: true
@@ -301,7 +301,7 @@ DialogWindow {
                 Button { text: qsTr("&Append files..."); onClicked: appendFiles.open() }
                 Button { text: qsTr("Append &folder..."); onClicked: appendFolder.open() }
             }
-            Label { text: qsTr("Files to e&xclude (masks separated by ;)") }
+            MnemonicLabel { label: qsTr("Files to e&xclude (masks separated by ;)"); buddy: excludes }
             TextField { id: excludes; Layout.fillWidth: true; placeholderText: qsTr("*.tmp; *.bak; .git") }
         }
     }

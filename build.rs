@@ -24,6 +24,7 @@ fn main() {
         "qml/ConvertDialog.qml",
         "qml/JobsWindow.qml",
         "qml/GuideWindow.qml",
+        "qml/MnemonicLabel.qml",
     ];
     for f in qml {
         println!("cargo:rerun-if-changed={f}");

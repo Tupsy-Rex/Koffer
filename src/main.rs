@@ -64,11 +64,13 @@ fn main() {
             "--extract-smart" => req = json!({"mode": "extractsmart", "files": files}),
             "--bench" => req = json!({"mode": "bench", "path": files.first().cloned().unwrap_or_default()}),
             "--selftest" => req = json!({"mode": "selftest", "path": files.first().cloned().unwrap_or_default()}),
+            // koffer --screenshots DEMO_DIR OUT_DIR: the README/AppStream screenshots, offscreen
+            "--screenshots" => req = json!({"mode": "screenshots", "path": files.first().cloned().unwrap_or_default(), "out": files.get(1).cloned().unwrap_or_default()}),
             p => req = json!({"mode": "browse", "path": absolute(p)}),
         }
     }
     core::util::cleanup_stale();
-    let headless = req["mode"] != "browse" && req["mode"] != "selftest" && req["mode"] != "bench";
+    let headless = req["mode"] != "browse" && req["mode"] != "selftest" && req["mode"] != "bench" && req["mode"] != "screenshots";
     let _ = bridge::STARTUP.set(req);
     core::ops::set_trash_fn(bridge::qobject::move_to_trash);
     let code = bridge::qobject::koffer_run(headless);

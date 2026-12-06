@@ -46,9 +46,9 @@ Window {
         GridLayout {
             columns: 2
             Layout.fillWidth: true
-            Label { text: qsTr("File &names to find") }
+            MnemonicLabel { label: qsTr("File &names to find"); buddy: mask }
             ComboBox { id: mask; Layout.fillWidth: true; editable: true; model: ["*", "*.txt", "*.jpg; *.png", "*.pdf"]; onAccepted: win.find() }
-            Label { text: qsTr("&String to find") }
+            MnemonicLabel { label: qsTr("&String to find"); buddy: text }
             TextField { id: text; Layout.fillWidth: true; placeholderText: qsTr("Text inside files (optional)"); onAccepted: win.find() }
             Label { text: qsTr("Search in") }
             Label { text: win.backendRef.location; elide: Text.ElideMiddle; Layout.fillWidth: true; opacity: 0.8 }

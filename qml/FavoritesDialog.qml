@@ -49,7 +49,7 @@ DialogWindow {
         visible: dlg.adding
         columns: 2
         Layout.fillWidth: true
-        Label { text: qsTr("&Name") }
+        MnemonicLabel { label: qsTr("&Name"); buddy: name }
         TextField { id: name; Layout.fillWidth: true }
         Label { text: qsTr("Path") }
         TextField { id: path; Layout.fillWidth: true }

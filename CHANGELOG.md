@@ -23,6 +23,10 @@ written in Rust with Qt Quick.
 - Selecting a folder in the Details tree selects its whole subtree: open folders inside it show
   as part of the selection, and files inside a selected folder are no longer extracted, tested,
   hashed, deleted or counted twice when they are selected too.
+- Screenshots in the README and the AppStream metadata, made by `scripts/screenshots.sh` from the
+  real UI (offscreen, with made-up demo files); CI builds them on every push.
+- Dialog field labels no longer show a raw "&" ("&Dictionary size"): the letter is underlined while
+  Alt is held, and Alt+letter jumps to the field, like in other KDE apps.
 - Universal opener: disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2, WIM), installers and packages
   (MSI, DEB, RPM, APK, AppX, MSIX) open like archives; programs, Office files, EPUBs, comics and
   AppImages can be opened inside with Ctrl+PgDn or the tree arrow, and extracted from.

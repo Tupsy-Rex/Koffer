@@ -28,6 +28,7 @@ pub mod qobject {
         fn jobview_update(path: &str, percent: u32, file: &str, time: &str);
         fn jobview_speed(path: &str, bytes_per_second: u64);
         fn jobview_available() -> bool;
+        fn grab_window(title: &str, path: &str) -> bool;
         fn jobview_suspend(path: &str, suspended: bool);
         fn jobview_finish(path: &str, error: &str);
         fn wallet_available() -> bool;
@@ -195,6 +196,8 @@ pub mod qobject {
         fn set_background(self: Pin<&mut Backend>, background: bool);
         #[qinvokable]
         fn tray_covers_focus(self: &Backend) -> bool;
+        #[qinvokable]
+        fn save_window_image(self: &Backend, title: &QString, path: &QString) -> bool;
         #[qinvokable]
         fn tray_refresh(self: Pin<&mut Backend>);
         #[qinvokable]
@@ -1389,6 +1392,11 @@ impl qobject::Backend {
 
     /// Whether the job the progress window would show is shown by Plasma's job notification
     /// instead (setting on, tracker running, a kind of job it tracks).
+    /// Saves the window titled `title` as a PNG (used by `koffer --screenshots`).
+    pub fn save_window_image(&self, title: &QString, path: &QString) -> bool {
+        qobject::grab_window(&title.to_string(), &path.to_string())
+    }
+
     pub fn tray_covers_focus(&self) -> bool {
         let st = &self.rust().st;
         let enabled = st.settings["trayProgress"].as_bool().unwrap_or(true);

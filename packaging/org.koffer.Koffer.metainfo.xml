@@ -24,6 +24,25 @@
       <li>Self-extracting .sh archives and a scriptable command line</li>
     </ul>
   </description>
+  <!-- OWNER: fill in the GitHub account before publishing (see the PKGBUILD url too) -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Folders and archives in one Details tree</caption>
+      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Inside an archive, with the preview pane</caption>
+      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/archive.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Extraction path and options</caption>
+      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/extract.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Archive name and parameters</caption>
+      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/add.png</image>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">org.koffer.Koffer.desktop</launchable>
   <categories>
     <category>Utility</category>

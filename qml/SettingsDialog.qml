@@ -47,9 +47,9 @@ DialogWindow {
         Layout.fillHeight: true
         GridLayout {
             columns: 2
-            Label { text: qsTr("Default archive &format") }
+            MnemonicLabel { label: qsTr("Default archive &format"); buddy: fmt }
             ComboBox { id: fmt; model: dlg.formats; textRole: "label"; Layout.fillWidth: true }
-            Label { text: qsTr("Default &compression") }
+            MnemonicLabel { label: qsTr("Default &compression"); buddy: level }
             ComboBox { id: level; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"]; Layout.fillWidth: true }
             Item { Layout.fillHeight: true }
         }

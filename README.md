@@ -2,6 +2,12 @@
 
 A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayland), written in Rust with [cxx-qt](https://github.com/KDAB/cxx-qt). The workflow follows the classic Windows archiver layout: a file-manager view, big toolbar commands, and the familiar dialogs.
 
+![Koffer browsing a folder in the Details tree, with the Photos folder selected and open](docs/screenshots/main.png)
+
+| Inside an archive, with the preview pane | Extract dialog | Add dialog |
+|---|---|---|
+| ![Inside project-backup.7z with README.md previewed](docs/screenshots/archive.png) | ![Extraction path and options](docs/screenshots/extract.png) | ![Archive name and parameters](docs/screenshots/add.png) |
+
 ## Features
 
 - Toolbar: **Add, Extract To, Test, View, Delete, Find, Wizard, Info, Repair**
@@ -61,6 +67,7 @@ Koffer picks the translation for the system locale at startup. Messages produced
 cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
 ./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
 ./scripts/bench.sh --check    # 200,000-entry archives: times CLI and UI, fails above scripts/bench-limits.txt
+./scripts/screenshots.sh      # regenerates docs/screenshots/*.png from the real UI, offscreen, with demo files
 KOFFER_FUZZ_ITERS=20000 cargo test --release fuzz   # longer mutation-fuzzing run (CI uses 300)
 ```
 

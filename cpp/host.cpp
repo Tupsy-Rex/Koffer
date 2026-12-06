@@ -208,6 +208,18 @@ void jobview_speed(rust::Str path, uint64_t bytesPerSecond)
     QDBusConnection::sessionBus().send(m);
 }
 
+bool grab_window(rust::Str title, rust::Str path)
+{
+    // renders the window's scene into an image; works offscreen too, frame and all window content
+    const QString want = qs(title);
+    for (QWindow *w : QGuiApplication::topLevelWindows()) {
+        auto *qw = qobject_cast<QQuickWindow *>(w);
+        if (qw && qw->isVisible() && qw->title() == want)
+            return qw->grabWindow().save(qs(path), "PNG");
+    }
+    return false;
+}
+
 bool jobview_available()
 {
     QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();

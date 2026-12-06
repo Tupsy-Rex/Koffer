@@ -20,9 +20,9 @@ DialogWindow {
         p1.forceActiveFocus()
     }
 
-    Label { text: qsTr("&Enter password") }
+    MnemonicLabel { label: qsTr("&Enter password"); buddy: p1 }
     TextField { id: p1; Layout.fillWidth: true; echoMode: show.checked ? TextInput.Normal : TextInput.Password }
-    Label { text: qsTr("&Reenter password for verification"); visible: !show.checked }
+    MnemonicLabel { label: qsTr("&Reenter password for verification"); buddy: p2; visible: !show.checked }
     TextField { id: p2; Layout.fillWidth: true; visible: !show.checked; echoMode: TextInput.Password; onAccepted: ok.clicked() }
     Label {
         visible: !show.checked && p2.text.length > 0 && p1.text !== p2.text

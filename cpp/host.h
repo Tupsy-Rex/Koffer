@@ -23,6 +23,7 @@ void jobview_update(rust::Str path, uint32_t percent, rust::Str file, rust::Str 
 void jobview_speed(rust::Str path, uint64_t bytesPerSecond);
 // True when Plasma's job tracker (the notification with a progress bar) is running.
 bool jobview_available();
+bool grab_window(rust::Str title, rust::Str path);
 void jobview_suspend(rust::Str path, bool suspended);
 void jobview_finish(rust::Str path, rust::Str error);
 // KWallet (org.kde.KWallet via kwalletd6), folder "Koffer Archives", key = archive path.

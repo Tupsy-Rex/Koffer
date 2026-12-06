@@ -13,7 +13,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust \
-            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style breeze-icons 7zip par2cmdline python dbus
+            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style breeze-icons 7zip par2cmdline python dbus imagemagick zstd
 
       - uses: actions/checkout@v4
 
@@ -38,6 +38,14 @@ jobs:
 
       - name: UI self-test (offscreen)
         run: ./scripts/ui-selftest.sh
+
+      - name: Screenshots (offscreen; kept as an artifact to compare with docs/screenshots)
+        run: ./scripts/screenshots.sh "$RUNNER_TEMP/screenshots"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
 
       - name: Big-archive benchmark (200,000 entries, fails on large slowdowns)
         run: ./scripts/bench.sh --check

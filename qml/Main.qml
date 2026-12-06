@@ -1052,6 +1052,8 @@ ApplicationWindow {
             var ss = root.parseOr(backend.settings(), {})
             root.lastExtract = { openAfter: false, deleteArchive: 0 }
             backend.startExtract(JSON.stringify(files), JSON.stringify({ dest: "", smart: true, update: 0, overwrite: ss.overwrite || 0, paths: 0, keepBroken: false, subfolders: false }))
+        } else if (s.mode === "screenshots") {
+            shots.start(s.path, s.out)
         } else if (s.mode === "selftest") {
             selftest.start(s.path)
         } else if (s.mode === "bench") {
@@ -1126,6 +1128,80 @@ ApplicationWindow {
         }
     }
 
+    // ---------- screenshots (koffer --screenshots DEMO_DIR OUT_DIR, see scripts/screenshots.sh) ----------
+
+    Item {
+        id: shots
+        property var steps: []
+        property int step: 0
+        property int ticks: 0
+        property string dir: ""
+        property string out: ""
+        property int failures: 0
+
+        // lets the scene settle (layout, icons, delegates) for `n` ticks of 100 ms
+        function settle(n) { return ++ticks >= n }
+        function grab(win, file) {
+            var ok = backend.saveWindowImage(win.title, out + "/" + file)
+            console.log((ok ? "saved " : "FAIL  ") + file)
+            if (!ok) failures++
+        }
+        Timer { id: shotTimer; interval: 100; repeat: true; onTriggered: shots.tick() }
+
+        function start(d, o) {
+            dir = d
+            out = o
+            backend.saveSettings(JSON.stringify({ notifications: false, trayProgress: false, previewPane: false }))
+            root.width = 1180
+            root.height = 720
+            steps = [
+                function () { backend.navigate(dir); return true },
+                function () {
+                    if (backend.busy || backend.location !== dir || table.count < 3) return false
+                    backend.toggleExpand("Photos")
+                    table.setCurrent(table.indexOfName("Photos"), 0)
+                    table.setSelection(["Photos"])
+                    return true
+                },
+                function () { if (!settle(15)) return false; grab(root, "main.png"); return true },
+                function () { backend.navigate(dir + "/project-backup.7z"); return true },
+                function () {
+                    if (backend.busy || !backend.inArchive || table.count < 2) return false
+                    backend.toggleExpand("src")
+                    root.previewOn = true
+                    // the preview pane follows the current row
+                    table.setCurrent(table.indexOfName("README.md"), 0)
+                    table.setSelection(["README.md"])
+                    return true
+                },
+                function () { if (!settle(20)) return false; grab(root, "archive.png"); return true },
+                function () {
+                    root.previewOn = false
+                    extractDialog.openFor(["src"], root.parseOr(backend.extractDefaults('["src"]'), {}))
+                    return true
+                },
+                function () { if (!settle(10)) return false; grab(extractDialog, "extract.png"); extractDialog.close(); return true },
+                function () {
+                    backend.navigate(dir)
+                    addDialog.openWith(root.parseOr(backend.addDefaults("[]", JSON.stringify([dir + "/Photos"])), {}))
+                    return true
+                },
+                function () { if (!settle(10)) return false; grab(addDialog, "add.png"); addDialog.close(); return true }
+            ]
+            step = 0
+            shotTimer.start()
+        }
+        function tick() {
+            if (step >= steps.length) {
+                shotTimer.stop()
+                console.log(failures ? "SCREENSHOTS FAIL" : "SCREENSHOTS DONE")
+                Qt.exit(failures ? 1 : 0)
+                return
+            }
+            if (steps[step]()) { step++; ticks = 0 }
+        }
+    }
+
     // ---------- self-test (koffer --selftest DIR, run offscreen by `cargo test`) ----------
 
     Item {
@@ -1147,6 +1223,17 @@ ApplicationWindow {
         }
         function names() { return table.allNames() }
         function has(list, n) { return list.indexOf(n) >= 0 }
+        // visible texts in a window that show a raw "&" mnemonic marker ("&Name" instead of "Name")
+        function strayAmpersands(item, out) {
+            out = out || []
+            if (!item || !item.visible) return out
+            if (typeof item.text === "string" && /&(?!amp;|lt;|gt;|quot;|nbsp;)[A-Za-z]/.test(item.text) && item.textFormat !== undefined
+                    && !(item instanceof TextInput) && !(item instanceof TextEdit))
+                out.push(item.text)
+            var kids = item.children || []
+            for (var i = 0; i < kids.length; i++) strayAmpersands(kids[i], out)
+            return out
+        }
         function resetJob() { jobDone = false; jobOk = false; jobMessage = "" }
         function closeAll() {
             var wins = [jobsWindow, addDialog, extractDialog, settingsDialog, findDialog, wizard, favoritesDialog, messages, textPrompt, replaceDialog, passwordDialog, progressWin, infoDialog]
@@ -1333,6 +1420,8 @@ ApplicationWindow {
                 function () {
                     addDialog.openWith(root.parseOr(backend.addDefaults("[]", JSON.stringify([dir + "/docs/readme.txt"])), {}))
                     check(addDialog.visible, "Add dialog opens")
+                    var amps = strayAmpersands(addDialog.contentItem)
+                    check(amps.length === 0, "Add dialog labels hide the '&' mnemonic markers: " + amps.join(" | "))
                     check(addDialog.profiles.length >= 5, "Add dialog lists the built-in profiles")
                     check(addDialog.fixedArchive && addDialog.applyProfileByName("Send by mail") && addDialog.formatId === "7z",
                           "adding into an open 7z: a zip profile keeps the archive's own format")
@@ -1342,6 +1431,8 @@ ApplicationWindow {
                     check(!addDialog.applyProfileByName("Self-test profile"), "a deleted profile disappears")
                     extractDialog.openFor(["readme.txt"], root.parseOr(backend.extractDefaults('["readme.txt"]'), {}))
                     check(extractDialog.visible, "Extract dialog opens")
+                    amps = strayAmpersands(extractDialog.contentItem)
+                    check(amps.length === 0, "Extract dialog labels hide the '&' mnemonic markers: " + amps.join(" | "))
                     settingsDialog.openSettings()
                     check(settingsDialog.visible, "Settings dialog opens")
                     findDialog.open()

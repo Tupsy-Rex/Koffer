@@ -51,9 +51,9 @@ DialogWindow {
     GridLayout {
         columns: 2
         Layout.fillWidth: true
-        Label { text: qsTr("Compression &method") }
+        MnemonicLabel { label: qsTr("Compression &method"); buddy: method }
         ComboBox { id: method; Layout.fillWidth: true; model: [qsTr("Store"), qsTr("Fastest"), qsTr("Fast"), qsTr("Normal"), qsTr("Good"), qsTr("Best")] }
-        Label { text: qsTr("New &password (optional)"); enabled: dlg.fmt.password }
+        MnemonicLabel { label: qsTr("New &password (optional)"); buddy: pw; enabled: dlg.fmt.password }
         TextField { id: pw; Layout.fillWidth: true; echoMode: TextInput.Password; enabled: dlg.fmt.password }
     }
     CheckBox { id: encNames; text: qsTr("Encrypt file &names"); enabled: dlg.fmt.encryptNames && pw.text.length > 0 }
