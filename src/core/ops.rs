@@ -802,6 +802,36 @@ pub struct AddSpec {
     /// 0 = current time, 1 = newest file's time, 2 = keep the original time (existing archives)
     #[serde(rename = "archiveTime")]
     pub archive_time: u8,
+    /// 7z and ZIP: store media and archives as they are instead of recompressing them
+    #[serde(rename = "storeCompressed")]
+    pub store_compressed: bool,
+}
+
+/// Files under `items` (relative to `cwd`, symlinks followed like 7-Zip does) that are already
+/// compressed, as paths relative to `cwd`, with their total size. Names that 7-Zip would read as
+/// wildcards stay with the other files.
+fn precompressed_files(cwd: &Path, items: &[String]) -> (Vec<String>, u64) {
+    fn walk(p: &Path, rel: &str, depth: u32, out: &mut Vec<String>, bytes: &mut u64) {
+        let Ok(m) = std::fs::metadata(p) else { return };
+        if m.is_dir() {
+            if depth > 64 {
+                return;
+            }
+            let Ok(rd) = std::fs::read_dir(p) else { return };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                walk(&e.path(), &format!("{rel}/{name}"), depth + 1, out, bytes);
+            }
+        } else if m.is_file() && !rel.contains(['*', '?']) && util::file_is_precompressed(p) {
+            out.push(rel.to_string());
+            *bytes += m.len();
+        }
+    }
+    let (mut out, mut bytes) = (Vec::new(), 0);
+    for it in items {
+        walk(&cwd.join(it), it.trim_end_matches('/'), 0, &mut out, &mut bytes);
+    }
+    (out, bytes)
 }
 
 fn seven_update_switch(update: u8) -> Option<&'static str> {
@@ -932,39 +962,69 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
         "7z" | "zip" => {
             let exe = seven()?;
             let (cwd, items) = stage_prefix(&base, &s.items, &s.prefix)?;
-            let mut a = vec!["a".to_string(), format!("-t{fmt}"), format!("-mx={}", [0, 1, 3, 5, 7, 9][level])];
-            if fmt == "7z" {
-                if !s.dict.is_empty() {
-                    a.push(format!("-md={}", s.dict.to_lowercase().replace(' ', "").replace("kb", "k").replace("mb", "m").replace("gb", "g")));
+            // one pass per method: everything else compressed, then media and archives stored
+            let args = |level: usize, update: u8| {
+                let mut a = vec!["a".to_string(), format!("-t{fmt}"), format!("-mx={}", [0, 1, 3, 5, 7, 9][level])];
+                if fmt == "7z" && level > 0 {
+                    if !s.dict.is_empty() {
+                        a.push(format!("-md={}", s.dict.to_lowercase().replace(' ', "").replace("kb", "k").replace("mb", "m").replace("gb", "g")));
+                    }
+                    a.push(format!("-ms={}", if s.solid { "on" } else { "off" }));
                 }
-                a.push(format!("-ms={}", if s.solid { "on" } else { "off" }));
-            }
-            if let Some(p) = &pw {
-                a.push(format!("-p{p}"));
-                if fmt == "7z" && s.encrypt_names {
-                    a.push("-mhe=on".into());
+                if let Some(p) = &pw {
+                    a.push(format!("-p{p}"));
+                    if fmt == "7z" && s.encrypt_names {
+                        a.push("-mhe=on".into());
+                    }
+                    if fmt == "zip" {
+                        a.push(if s.zip_legacy { "-mem=ZipCrypto".into() } else { "-mem=AES256".into() });
+                    }
                 }
-                if fmt == "zip" {
-                    a.push(if s.zip_legacy { "-mem=ZipCrypto".into() } else { "-mem=AES256".into() });
+                if volume > 0 {
+                    a.push(format!("-v{volume}b"));
                 }
+                for x in &excludes {
+                    a.push(format!("-xr!{x}"));
+                }
+                a.extend(seven_update_switch(update).map(String::from));
+                a.extend(common_args());
+                a.push(archive.to_string_lossy().to_string());
+                a
+            };
+            let (stored, stored_bytes) =
+                if s.store_compressed && level > 0 && volume == 0 { precompressed_files(&cwd, &items) } else { (vec![], 0) };
+            let mut passes = Vec::new();
+            if stored.is_empty() {
+                let mut a = args(level, s.update);
+                a.push(format!("@{}", write_list(&items)?.display()));
+                passes.push((a, 100));
+            } else {
+                let total: u64 = items.iter().map(|i| tree_bytes(&cwd.join(i))).sum::<u64>().max(1);
+                let first = (100 * total.saturating_sub(stored_bytes) / total) as u32;
+                let list = write_list(&stored)?;
+                let mut a = args(level, s.update);
+                a.push(format!("@{}", write_list(&items)?.display()));
+                a.push(format!("-x@{}", list.display()));
+                passes.push((a, first));
+                // "synchronize" would drop what the first pass added: only add or update here
+                let mut b = args(0, if s.update == 3 { 1 } else { s.update });
+                b.push(format!("@{}", list.display()));
+                passes.push((b, 100));
             }
-            if volume > 0 {
-                a.push(format!("-v{volume}b"));
+            let mut from = 0;
+            for (a, to) in passes {
+                ctx.set_span(from, to);
+                let r = sevenzip::run(ctx, exe, &a, Some(&cwd))?;
+                for e in &r.errors {
+                    ctx.msg(e.clone());
+                }
+                if !r.ok() {
+                    ctx.set_span(0, 100);
+                    return Err(OpError::Failed(r.error_text("Archiving failed")));
+                }
+                from = to;
             }
-            for x in &excludes {
-                a.push(format!("-xr!{x}"));
-            }
-            a.extend(seven_update_switch(s.update).map(String::from));
-            a.extend(common_args());
-            a.push(archive.to_string_lossy().to_string());
-            a.push(format!("@{}", write_list(&items)?.display()));
-            let r = sevenzip::run(ctx, exe, &a, Some(&cwd))?;
-            for e in &r.errors {
-                ctx.msg(e.clone());
-            }
-            if !r.ok() {
-                return Err(OpError::Failed(r.error_text("Archiving failed")));
-            }
+            ctx.set_span(0, 100);
         }
         other => return Err(OpError::Failed(format!("Cannot create archives of type {other}"))),
     }

@@ -471,6 +471,50 @@ pub fn cleanup_stale() -> usize {
     n + cleanup_temp_roots(&std::env::temp_dir())
 }
 
+/// Extensions of files that are already compressed: recompressing them costs time and saves
+/// next to nothing (media, archives, office documents, packages).
+const PRECOMPRESSED_EXT: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl", "mp4", "m4v", "mkv", "webm", "mov", "avi",
+    "wmv", "flv", "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wma", "zip", "7z", "rar", "gz", "tgz", "bz2",
+    "tbz2", "xz", "txz", "zst", "tzst", "lz4", "lzma", "lz", "cab", "jar", "apk", "docx", "xlsx", "pptx", "odt", "ods",
+    "odp", "epub", "deb", "rpm", "appimage", "squashfs", "snap", "flatpak", "arc", "zpaq",
+];
+
+/// Whether a file is already compressed, from its name or, failing that, its first bytes
+/// (`head`: at least the first 16 bytes when the file is that long).
+pub fn is_precompressed(name: &str, head: &[u8]) -> bool {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    if PRECOMPRESSED_EXT.contains(&ext.as_str()) {
+        return true;
+    }
+    let starts = |m: &[u8]| head.starts_with(m);
+    starts(b"\xFF\xD8\xFF") // JPEG
+        || starts(b"\x89PNG\r\n\x1A\n")
+        || starts(b"GIF8")
+        || starts(b"PK\x03\x04") // ZIP and everything built on it
+        || starts(b"7z\xBC\xAF\x27\x1C")
+        || starts(b"Rar!\x1A\x07")
+        || starts(b"\x1F\x8B") // gzip
+        || starts(b"BZh")
+        || starts(b"\xFD7zXZ\x00")
+        || starts(b"\x28\xB5\x2F\xFD") // zstd
+        || starts(b"\x04\x22\x4D\x18") // lz4
+        || starts(b"\x1A\x45\xDF\xA3") // Matroska / WebM
+        || starts(b"OggS")
+        || starts(b"fLaC")
+        || starts(b"ID3")
+        || (head.len() >= 12 && &head[4..8] == b"ftyp") // MP4, MOV, HEIC, AVIF
+        || (head.len() >= 12 && starts(b"RIFF") && (&head[8..12] == b"WEBP" || &head[8..12] == b"AVI "))
+}
+
+/// `is_precompressed` for a file on disk; unreadable files count as compressible.
+pub fn file_is_precompressed(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 16];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    is_precompressed(&file_name_of(path), &head[..n])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,4 +609,5 @@ mod tests {
         }
     }
 }
+
 

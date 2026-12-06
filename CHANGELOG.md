@@ -44,6 +44,9 @@ written in Rust with Qt Quick.
   with the separate `rar` tool. Built-in ZIP reader; multithreaded tar.zst and tar.xz.
 - Add dialog with formats, methods, dictionary, volumes, passwords, update modes, exclude
   masks, archive time options and compression profiles. Self-extracting `.sh` archives.
+- 7z and ZIP: photos, videos, music and archives (recognised by name and by content) are
+  stored as they are instead of being recompressed, which saves a lot of time for almost no
+  size. On by default, one checkbox in the Add dialog, saved in compression profiles.
 - Extract dialog with update and overwrite modes, "Confirm file replace", Smart Extract Here,
   free-space check and safety checks against decompression bombs, path escapes and disguised
   launchers.

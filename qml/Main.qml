@@ -1425,6 +1425,9 @@ ApplicationWindow {
                     check(addDialog.profiles.length >= 5, "Add dialog lists the built-in profiles")
                     check(addDialog.fixedArchive && addDialog.applyProfileByName("Send by mail") && addDialog.formatId === "7z",
                           "adding into an open 7z: a zip profile keeps the archive's own format")
+                    check(addDialog.spec().storeCompressed === true, "adding to a 7z stores media and archives without recompressing by default")
+                    addDialog.applyProfileByName("Maximum compression")
+                    check(addDialog.spec().storeCompressed === false, "the Maximum compression profile recompresses everything")
                     addDialog.saveProfile("Self-test profile")
                     check(addDialog.applyProfileByName("Self-test profile"), "a saved profile appears in the list")
                     addDialog.deleteProfile("Self-test profile")

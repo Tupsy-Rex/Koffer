@@ -199,6 +199,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> i32 {
                 delete_after: o.delete_after,
                 base_dir: base.to_string_lossy().to_string(),
                 items,
+                store_compressed: true,
                 ..Default::default()
             };
             match ops::add(&ctx, &spec) {

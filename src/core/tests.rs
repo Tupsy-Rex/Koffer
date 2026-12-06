@@ -466,3 +466,74 @@ fn extract_plan_matches_real_extraction() {
     assert_eq!((plan.new, plan.replace), (3, 1), "{plan:?}");
     assert!(plan.rows.iter().any(|r| r.path == "a.txt" && r.reason.contains("another file")), "{plan:?}");
 }
+
+#[test]
+fn precompressed_files_are_detected_by_name_and_content() {
+    assert!(util::is_precompressed("Holiday.JPG", b""));
+    assert!(util::is_precompressed("film", b"\0\0\0\x18ftypmp42\0\0\0\0"));
+    assert!(util::is_precompressed("backup.dat", b"7z\xBC\xAF\x27\x1C\0\x04"));
+    assert!(util::is_precompressed("noext", b"\x89PNG\r\n\x1A\n\0\0"));
+    assert!(!util::is_precompressed("notes.txt", b"hello world, this"));
+    assert!(!util::is_precompressed("data.bin", b"\0\0\0\0\0\0\0\0\0\0\0\0"));
+    assert!(!util::is_precompressed("archive.tar", b"anything"));
+}
+
+#[test]
+fn media_and_archives_are_stored_without_recompressing() {
+    let d = fixture();
+    let mut x: u32 = 777;
+    let noise: Vec<u8> = (0..200_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+    fs::write(d.join("src/sub/photo.jpg"), &noise).unwrap();
+    let mut clip = b"\0\0\0\x18ftypisom".to_vec();
+    clip.extend_from_slice(&noise[..50_000]);
+    fs::write(d.join("src/clip"), &clip).unwrap();
+    fs::write(d.join("src/big.txt"), "compress me ".repeat(20_000)).unwrap();
+    let ctx = Ctx::silent(Choice::Yes);
+    for (name, fmt, stored, pw, update) in [
+        ("s.7z", "7z", "Copy", "", 0u8),
+        ("s.zip", "zip", "Store", "", 0),
+        ("p.7z", "7z", "Copy", "secret", 0),
+        ("y.7z", "7z", "Copy", "", 3),
+    ] {
+        let spec = AddSpec {
+            archive: d.join(name).to_string_lossy().into(),
+            format: fmt.into(),
+            level: 5,
+            solid: true,
+            update,
+            base_dir: d.join("src").to_string_lossy().into(),
+            items: vec!["a.txt".into(), "sub".into(), "clip".into(), "big.txt".into()],
+            prefix: "pre".into(),
+            password: pw.into(),
+            encrypt_names: !pw.is_empty(),
+            store_compressed: true,
+            ..Default::default()
+        };
+        ops::add(&ctx, &spec).unwrap();
+        if update == 3 {
+            ops::add(&ctx, &spec).unwrap(); // synchronizing again keeps everything
+        }
+        let pw_owned = pw.to_string();
+        let ctx = Ctx::new(Box::new(|_, _| {}), Box::new(move |_, _| Some(pw_owned.clone())), Box::new(|_| (Choice::Yes, None)));
+        let mut o = ops::open(&ctx, &d.join(name)).unwrap();
+        let method = |p: &str| o.index.get(p).unwrap_or_else(|| panic!("{name}: {p} missing: {:?}", o.index.entries)).method.clone();
+        for p in ["pre/sub/photo.jpg", "pre/clip"] {
+            assert!(method(p).starts_with(stored), "{name}: {p} is {}", method(p));
+        }
+        // ZIP stores tiny files itself when deflating would make them bigger
+        let compressed: &[&str] = if fmt == "zip" { &["pre/big.txt"] } else { &["pre/big.txt", "pre/a.txt", "pre/sub/b.txt"] };
+        for &p in compressed {
+            assert!(!method(p).starts_with(stored), "{name}: {p} should be compressed, is {}", method(p));
+        }
+        assert!(ops::test(&ctx, &mut o, &[]).unwrap(), "{name} tests fine");
+        let out = d.join(format!("out-{name}"));
+        ops::extract_raw(&ctx, &mut o, &[], &out).unwrap();
+        assert_eq!(fs::read(out.join("pre/sub/photo.jpg")).unwrap(), noise, "{name}");
+        assert_eq!(fs::read(out.join("pre/clip")).unwrap(), clip, "{name}");
+        assert_eq!(fs::read_to_string(out.join("pre/sub/b.txt")).unwrap(), "world", "{name}");
+    }
+    // without the option everything goes through the compressor
+    let plain = add(&d, "plain.7z", "7z", &["sub"], "", "");
+    let o = ops::open(&ctx, &plain).unwrap();
+    assert!(!o.index.get("sub/photo.jpg").unwrap().method.starts_with("Copy"));
+}

@@ -26,10 +26,10 @@ DialogWindow {
     // ---- compression profiles: built-in presets + user presets stored in settings.profiles ----
     property var profiles: []
     readonly property var builtinProfiles: [
-        { name: qsTr("Backup"), format: "7z", level: 5, dict: "", solid: true, testAfter: true, update: 1 },
-        { name: qsTr("Send by mail"), format: "zip", level: 3, dict: "", solid: false, testAfter: false, update: 0 },
+        { name: qsTr("Backup"), format: "7z", level: 5, dict: "", solid: true, testAfter: true, update: 1, storeCompressed: true },
+        { name: qsTr("Send by mail"), format: "zip", level: 3, dict: "", solid: false, testAfter: false, update: 0, storeCompressed: true },
         { name: qsTr("Fast"), format: "tar.zst", level: 2, dict: "", solid: false, testAfter: false, update: 0 },
-        { name: qsTr("Maximum compression"), format: "7z", level: 5, dict: "64 MB", solid: true, testAfter: true, update: 0 }
+        { name: qsTr("Maximum compression"), format: "7z", level: 5, dict: "64 MB", solid: true, testAfter: true, update: 0, storeCompressed: false }
     ]
     function loadProfiles() {
         var s = JSON.parse(backendRef.settings())
@@ -52,6 +52,7 @@ DialogWindow {
         solid.checked = !!p.solid
         testAfter.checked = !!p.testAfter
         update.currentIndex = p.update || 0
+        storeCompressed.checked = p.storeCompressed !== false
     }
     function applyProfileByName(name) {
         for (var i = 0; i < profiles.length; i++) if (profiles[i].name === name) { profileBox.currentIndex = i; applyProfile(profiles[i]); return true }
@@ -60,7 +61,7 @@ DialogWindow {
     function saveProfile(name) {
         var s = JSON.parse(backendRef.settings())
         var user = (s.profiles || []).filter(function (p) { return p.name !== name })
-        user.push({ name: name, format: formatId, level: method.currentIndex, dict: dict.currentIndex > 0 ? dict.currentText : "", solid: solid.checked, testAfter: testAfter.checked, update: update.currentIndex })
+        user.push({ name: name, format: formatId, level: method.currentIndex, dict: dict.currentIndex > 0 ? dict.currentText : "", solid: solid.checked, testAfter: testAfter.checked, update: update.currentIndex, storeCompressed: storeCompressed.checked })
         backendRef.saveSettings(JSON.stringify({ profiles: user }))
         loadProfiles()
         applyProfileByName(name)
@@ -102,6 +103,7 @@ DialogWindow {
         delAfter.checked = false
         solid.checked = false
         testAfter.checked = false
+        storeCompressed.checked = true
         lock.checked = false
         recovery.checked = false
         filesArea.text = (data.items || []).join("\n")
@@ -123,7 +125,8 @@ DialogWindow {
             lock: lock.checked && fmt.lock, recovery: recovery.checked && fmt.recovery,
             password: fmt.password ? password : "", encryptNames: encryptNames && fmt.encryptNames, zipLegacy: zipLegacy,
             volume: fmt.volumes ? volume.editText : "", excludes: excludes.text,
-            baseDir: d.baseDir || "", items: items, prefix: d.prefix || "", archiveTime: archTime.currentIndex
+            baseDir: d.baseDir || "", items: items, prefix: d.prefix || "", archiveTime: archTime.currentIndex,
+            storeCompressed: storeCompressed.checked && storeCompressed.enabled
         }
     }
 
@@ -233,6 +236,14 @@ DialogWindow {
                         CheckBox { id: solid; text: qsTr("Create so&lid archive"); enabled: dlg.fmt.solid }
                         CheckBox { id: recovery; text: qsTr("Add re&covery record"); enabled: dlg.fmt.recovery }
                         CheckBox { id: testAfter; text: qsTr("&Test archived files") }
+                        CheckBox {
+                            id: storeCompressed
+                            text: qsTr("Store media and archives &without recompressing")
+                            enabled: (dlg.formatId === "7z" || dlg.formatId === "zip") && method.currentIndex > 0 && volume.editText.trim() === ""
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Photos, videos, music and archives hardly get smaller: storing them as they are saves a lot of time")
+                        }
                         CheckBox { id: lock; text: qsTr("Loc&k archive"); enabled: dlg.fmt.lock }
                     }
                 }

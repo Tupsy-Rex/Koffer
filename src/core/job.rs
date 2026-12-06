@@ -175,6 +175,8 @@ pub struct Ctx {
     confirm_fn: ConfirmFn,
     messages: Mutex<Vec<String>>,
     last: Mutex<(u32, Instant)>,
+    /// Percent range the current pass of a multi-pass job maps its 0..100 onto.
+    span: Mutex<(u32, u32)>,
 }
 
 impl Ctx {
@@ -190,6 +192,7 @@ impl Ctx {
             confirm_fn: Box::new(|_, _| true),
             messages: Mutex::new(Vec::new()),
             last: Mutex::new((u32::MAX, Instant::now())),
+            span: Mutex::new((0, 100)),
         }
     }
 
@@ -213,8 +216,16 @@ impl Ctx {
     /// Progress as a percentage only. When a byte total was set with `estimate_bytes`, the speed
     /// meter is fed from it.
     pub fn progress(&self, pct: u32, file: &str) {
+        let (from, to) = *self.span.lock().unwrap();
+        let pct = from + pct.min(100) * to.saturating_sub(from) / 100;
         self.meter.record_percent(pct);
         self.report(pct, file);
+    }
+
+    /// Makes the percentages of the next pass cover `from..to` of the whole job, for jobs that run
+    /// a tool more than once.
+    pub fn set_span(&self, from: u32, to: u32) {
+        *self.span.lock().unwrap() = (from.min(100), to.clamp(from.min(100), 100));
     }
 
     /// The total bytes behind the percentages of the work about to run (e.g. 7-Zip), for the speed
