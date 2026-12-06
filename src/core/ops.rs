@@ -1378,11 +1378,50 @@ pub fn delete(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
 }
 
 pub fn rename(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
+    let pairs = [(normalize(from), normalize(to))];
     if writer_for(&arc.path) == Tool::None {
-        return rename_inner(ctx, arc, from, to);
+        return rename_inner(ctx, arc, &pairs);
     }
     let path = arc.path.clone();
-    modify(&path, format!("Rename {} to {} in {}", entry_name(from), entry_name(to), util::file_name_of(&path)), || rename_inner(ctx, arc, from, to))
+    modify(&path, format!("Rename {} to {} in {}", entry_name(from), entry_name(to), util::file_name_of(&path)), || rename_inner(ctx, arc, &pairs))
+}
+
+/// Moves entries (files or folders) into the folder `dest` ("" = the top) of the same archive, in
+/// one step that Undo reverts. Returns their new paths. Entries already in `dest` stay; moving a
+/// folder into itself, or onto a name that exists in `dest`, is refused before anything changes.
+pub fn move_entries(ctx: &Ctx, arc: &mut Opened, paths: &[String], dest: &str) -> OpResult<Vec<String>> {
+    let dest = normalize(dest);
+    if !dest.is_empty() && !arc.index.is_dir(&dest) {
+        return Err(OpError::Failed(format!("\"{dest}\" is not a folder in the archive")));
+    }
+    let mut pairs = Vec::new();
+    for p in paths {
+        let from = normalize(p);
+        if from.is_empty() || super::entry::parent(&from) == dest {
+            continue;
+        }
+        if super::entry::is_under(&dest, &from) {
+            return Err(OpError::Failed(format!("Cannot move \"{}\" into itself", entry_name(&from))));
+        }
+        let to = super::entry::join(&dest, super::entry::base(&from));
+        if pairs.iter().any(|(_, t)| *t == to) {
+            return Err(OpError::Failed(format!("Two items named \"{}\" cannot go into the same folder", entry_name(&from))));
+        }
+        pairs.push((from, to));
+    }
+    if pairs.is_empty() {
+        return Ok(vec![]);
+    }
+    let moved = pairs.iter().map(|(_, t)| t.clone()).collect();
+    if writer_for(&arc.path) == Tool::None {
+        rename_inner(ctx, arc, &pairs)?;
+        return Ok(moved);
+    }
+    let what = if pairs.len() == 1 { entry_name(&pairs[0].0) } else { format!("{} items", pairs.len()) };
+    let to = if dest.is_empty() { "the top folder".to_string() } else { entry_name(&dest) };
+    let path = arc.path.clone();
+    modify(&path, format!("Move {what} to {to} in {}", util::file_name_of(&path)), || rename_inner(ctx, arc, &pairs))?;
+    Ok(moved)
 }
 
 pub fn set_comment(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
@@ -1468,11 +1507,13 @@ fn delete_inner(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
     }
 }
 
-fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<()> {
-    let from = normalize(from);
-    let to = normalize(to);
-    if arc.index.get(&to).is_some() {
-        return Err(OpError::Failed(format!("\"{to}\" already exists in the archive")));
+/// Renames entries in place: each (from, to) pair moves an entry, and everything under it when it
+/// is a folder, to a new path.
+fn rename_inner(ctx: &Ctx, arc: &mut Opened, pairs: &[(String, String)]) -> OpResult<()> {
+    for (_, to) in pairs {
+        if arc.index.get(to).is_some() {
+            return Err(OpError::Failed(format!("\"{to}\" already exists in the archive")));
+        }
     }
     match writer_for(&arc.path) {
         Tool::Tar => {
@@ -1487,7 +1528,7 @@ fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<(
                     items: vec![],
                     prefix: String::new(),
                     deletes: vec![],
-                    renames: vec![(from, to)],
+                    renames: pairs.to_vec(),
                     update: 0,
                     excludes: vec![],
                 },
@@ -1495,13 +1536,15 @@ fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<(
         }
         Tool::SevenZip => {
             let exe = seven()?.to_path_buf();
-            // 7-Zip renames each item explicitly: the folder and everything under it
-            let mut pairs = Vec::new();
-            for e in arc.index.under(std::slice::from_ref(&from)).filter(|e| !e.synthetic) {
-                pairs.push(e.path.clone());
-                pairs.push(format!("{to}{}", &e.path[from.len()..]));
+            // 7-Zip renames each item explicitly: a folder and everything under it
+            let mut args = Vec::new();
+            for (from, to) in pairs {
+                for e in arc.index.under(std::slice::from_ref(from)).filter(|e| !e.synthetic) {
+                    args.push(e.path.clone());
+                    args.push(format!("{to}{}", &e.path[from.len()..]));
+                }
             }
-            if pairs.is_empty() {
+            if args.is_empty() {
                 return Err(OpError::Failed("Nothing to rename".into()));
             }
             let archive = arc.path.to_string_lossy().to_string();
@@ -1510,7 +1553,7 @@ fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<(
                 a.extend(common_args());
                 a.extend(pw_arg(pw));
                 a.push(archive.clone());
-                a.extend(pairs.iter().cloned());
+                a.extend(args.iter().cloned());
                 (exe.clone(), a, None)
             })?;
             if !r.ok() {
@@ -1524,8 +1567,10 @@ fn rename_inner(ctx: &Ctx, arc: &mut Opened, from: &str, to: &str) -> OpResult<(
             a.extend(arc.password.as_ref().map(|p| format!("-p{p}")));
             a.push("--".into());
             a.push(arc.path.to_string_lossy().to_string());
-            a.push(from);
-            a.push(to);
+            for (from, to) in pairs {
+                a.push(from.clone());
+                a.push(to.clone());
+            }
             let r = sevenzip::run(ctx, exe, &a, None)?;
             if !r.ok() {
                 return Err(OpError::Failed(r.error_text("Rename failed")));

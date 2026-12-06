@@ -131,6 +131,8 @@ pub mod qobject {
         #[qinvokable]
         fn start_rename(self: Pin<&mut Backend>, old_name: &QString, new_name: &QString);
         #[qinvokable]
+        fn start_move(self: Pin<&mut Backend>, names: &QString, target: &QString);
+        #[qinvokable]
         fn start_view(self: Pin<&mut Backend>, name: &QString);
         #[qinvokable]
         fn start_open_external(self: Pin<&mut Backend>, name: &QString);
@@ -2241,6 +2243,28 @@ impl qobject::Backend {
         }
         self.as_mut().rebuild();
         self.select(&[new]);
+    }
+
+    /// Moves `names` (rows of the open archive) into the folder row `target`, or one folder up for
+    /// "..": a drag onto a folder inside the archive.
+    pub fn start_move(self: Pin<&mut Self>, names: &QString, target: &QString) {
+        let target = target.to_string();
+        let Some(lv) = self.top() else { return };
+        let mut arc = lv.arc.clone();
+        let dest = if target == ".." { entry::parent(&lv.dir).to_string() } else { self.arc_path_of(&target) };
+        let names = outermost(names_of(names));
+        let froms: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+        if froms.is_empty() {
+            return;
+        }
+        let what = if names.len() == 1 { entry::base(&names[0]).to_string() } else { format!("{} items", names.len()) };
+        let to = if dest.is_empty() { util::file_name_of(&arc.path) } else { entry::base(&dest).to_string() };
+        self.spawn_job("move", "Moving".into(), format!("Moving {what} to {to}"), move |ctx| {
+            if let Err(e) = ops::move_entries(ctx, &mut arc, &froms, &dest) {
+                return fail(e);
+            }
+            Self::reload_outcome(ctx, &arc.path.clone(), arc.password.clone(), String::new())
+        });
     }
 
     pub fn start_view(mut self: Pin<&mut Self>, name: &QString) {

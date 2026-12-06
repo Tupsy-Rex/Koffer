@@ -37,6 +37,11 @@ FocusScope {
     // room left under the last row for what lies over the list's bottom edge (the status box)
     property int bottomInset: 0
     signal filesDropped(var urls)
+    // rows dragged inside the open archive and dropped on a folder row (or ".." = one folder up)
+    signal moveRequested(var names, string target)
+    // the rows being dragged, and the row a drag inside the archive would move them into
+    property var dragNames: []
+    property int dropRow: -1
     signal renameRequested(string oldName, string newName)
     signal sortRequested(int column)
     signal groupKey(string kind)
@@ -258,8 +263,24 @@ FocusScope {
     }
 
     // `mime`: format -> data, from backend.dragData (file URLs, or the archive drop-extract marker)
-    function beginDrag(mime) {
+    // Whether the dragged rows can move into row `i`: a folder (or "..") inside the open archive
+    // that is not one of them and not inside one of them.
+    function canMoveInto(i) {
+        if (!inArchive || i < 0 || i >= count || dragNames.length === 0) return false
+        if (upAt(i)) return true
+        if (!dirAt(i)) return false
+        var n = nameAt(i)
+        for (var k = 0; k < dragNames.length; k++) if (n === dragNames[k] || n.startsWith(dragNames[k] + "/")) return false
+        return true
+    }
+    // the row under a point of the table, -1 for none
+    function rowAtPoint(x, y) {
+        var v = view(), p = ft.mapToItem(v, x, y)
+        return v.indexAt(p.x + v.contentX, p.y + v.contentY)
+    }
+    function beginDrag(mime, names) {
         if (Object.keys(mime).length === 0) return
+        dragNames = names || []
         dragProxy.Drag.mimeData = mime
         dragProxy.Drag.active = true
     }
@@ -269,7 +290,7 @@ FocusScope {
         Drag.dragType: Drag.Automatic
         Drag.supportedActions: Qt.CopyAction
         Drag.proposedAction: Qt.CopyAction
-        Drag.onDragFinished: dragProxy.Drag.active = false
+        Drag.onDragFinished: { dragProxy.Drag.active = false; ft.dropRow = -1 }
     }
 
     function toggleColumn(c) {
@@ -465,6 +486,14 @@ FocusScope {
                     opacity: 0.6
                     visible: rowItem.isCur && ft.activeFocus
                 }
+                // the folder a drag inside the archive would move the rows into
+                Rectangle {
+                    anchors.fill: parent
+                    color: Qt.alpha(sys.highlight, 0.25)
+                    border.width: 2
+                    border.color: sys.highlight
+                    visible: rowItem.index === ft.dropRow
+                }
 
                 Row {
                     height: parent.height
@@ -585,8 +614,8 @@ FocusScope {
                     anchors.fill: parent
                     anchors.margins: 2
                     radius: 3
-                    color: cellItem.isSel ? sys.highlight : "transparent"
-                    border.width: cellItem.isCur && ft.activeFocus ? 1 : 0
+                    color: cellItem.isSel ? sys.highlight : cellItem.index === ft.dropRow ? Qt.alpha(sys.highlight, 0.25) : "transparent"
+                    border.width: cellItem.index === ft.dropRow ? 2 : cellItem.isCur && ft.activeFocus ? 1 : 0
                     border.color: sys.highlight
                 }
                 Kirigami.Icon {
@@ -633,11 +662,30 @@ FocusScope {
     DropArea {
         anchors.fill: parent
         onEntered: (drag) => {
-            if (drag.source === dragProxy || !drag.hasUrls) drag.accepted = false
+            if (drag.source === dragProxy) {
+                // inside the archive: rows can be dragged onto its folders
+                if (!ft.inArchive) drag.accepted = false
+                else ft.dropRow = ft.canMoveInto(ft.rowAtPoint(drag.x, drag.y)) ? ft.rowAtPoint(drag.x, drag.y) : -1
+            } else if (!drag.hasUrls) drag.accepted = false
             else drag.accept(Qt.CopyAction)
         }
+        onPositionChanged: (drag) => {
+            if (drag.source !== dragProxy) return
+            var i = ft.rowAtPoint(drag.x, drag.y)
+            ft.dropRow = ft.canMoveInto(i) ? i : -1
+            drag.accepted = ft.dropRow >= 0
+        }
+        onExited: ft.dropRow = -1
         onDropped: (drop) => {
-            if (drop.source === dragProxy || !drop.hasUrls) return
+            if (drop.source === dragProxy) {
+                var i = ft.rowAtPoint(drop.x, drop.y)
+                ft.dropRow = -1
+                if (!ft.canMoveInto(i)) return
+                drop.accept(Qt.CopyAction)
+                ft.moveRequested(ft.dragNames, ft.upAt(i) ? ".." : ft.nameAt(i))
+                return
+            }
+            if (!drop.hasUrls) return
             drop.accept(Qt.CopyAction)
             var u = []
             for (var i = 0; i < drop.urls.length; i++) u.push(drop.urls[i].toString())

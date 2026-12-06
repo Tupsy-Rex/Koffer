@@ -60,6 +60,8 @@ written in Rust with Qt Quick.
   which existing folders get merged. "Details..." lists every clash with both sizes and dates.
 - Inside archives: view, edit and update files, delete, rename, comments (ZIP, RAR), test
   selected files, volume sets, and one-step undo (Ctrl+Z).
+- Files and folders inside an archive can be dragged onto another of its folders (or onto
+  "..") to move them there, without extracting and repacking; Ctrl+Z moves them back.
 
 ### Tools
 - Find with text and regular-expression search inside archives, checksums (CRC32, SHA-256,

@@ -689,7 +689,8 @@ ApplicationWindow {
                 table.view().contentY = y
                 table.currentIndex = Math.min(cur, table.count - 1) // the selection is kept by name
             }
-            onDragOutRequested: table.beginDrag(root.parseOr(backend.dragData(JSON.stringify(table.targetNames())), {}))
+            onDragOutRequested: table.beginDrag(root.parseOr(backend.dragData(JSON.stringify(table.targetNames())), {}), table.targetNames())
+            onMoveRequested: (names, target) => backend.startMove(JSON.stringify(names), target)
             onFilesDropped: (urls) => {
                 var paths = root.parseOr(backend.urlPaths(JSON.stringify(urls)), [])
                 if (!backend.inArchive && paths.length === 1 && backend.isArchiveName(paths[0])) backend.navigate(paths[0])
@@ -1618,6 +1619,34 @@ ApplicationWindow {
                 function () {
                     if (!jobDone || backend.busy) return false
                     check(jobOk && backend.comment === "" && !actUndo.enabled, "undo removes the comment again and leaves nothing to undo")
+                    root.activate("docs")
+                    return true
+                },
+                function () {
+                    if (backend.busy || table.indexOfName("sub") < 0) return false
+                    // what a drag of readme.txt inside the archive may be dropped on
+                    table.dragNames = ["readme.txt"]
+                    check(table.canMoveInto(table.indexOfName("sub")) && table.upAt(0) && table.canMoveInto(0)
+                          && !table.canMoveInto(table.indexOfName("readme.txt")) && !table.canMoveInto(table.indexOfName("data.bin")),
+                          "a drag inside the archive can drop on folders and \"..\", not on itself or on files")
+                    table.dragNames = ["sub"]
+                    check(!table.canMoveInto(table.indexOfName("sub")), "a folder cannot be dropped into itself")
+                    resetJob()
+                    table.moveRequested(["readme.txt"], "sub")
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && !has(names(), "readme.txt") && root.undoInfo.label === "Move readme.txt to sub in demo.zip",
+                          "dropping readme.txt on sub moves it there, and Ctrl+Z offers to undo it: " + jobMessage + " " + root.undoInfo.label)
+                    resetJob()
+                    backend.startUndo()
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy || table.indexOfName("readme.txt") < 0) return false
+                    check(jobOk && has(names(), "readme.txt"), "undo puts readme.txt back")
+                    backend.goUp()
                     backend.goUp()
                     return true
                 },

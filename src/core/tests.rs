@@ -537,3 +537,45 @@ fn media_and_archives_are_stored_without_recompressing() {
     let o = ops::open(&ctx, &plain).unwrap();
     assert!(!o.index.get("sub/photo.jpg").unwrap().method.starts_with("Copy"));
 }
+
+#[test]
+fn entries_move_into_other_folders_of_the_archive() {
+    let d = util::new_temp_dir("move");
+    for f in ["docs/a.txt", "docs/sub/b.txt", "other/a.txt", "top.txt"] {
+        fs::create_dir_all(d.join("src").join(f).parent().unwrap()).unwrap();
+        fs::write(d.join("src").join(f), f).unwrap();
+    }
+    let ctx = Ctx::silent(Choice::Yes);
+    for name in ["m.7z", "m.zip", "m.tar.zst"] {
+        let fmt = name.trim_start_matches("m.");
+        let arc = add(&d, name, fmt, &["docs", "other", "top.txt"], "", "");
+        let mut o = ops::open(&ctx, &arc).unwrap();
+        let moved = ops::move_entries(&ctx, &mut o, &["top.txt".into(), "docs/sub".into()], "other").unwrap();
+        assert_eq!(moved, ["other/top.txt", "other/sub"], "{name}");
+        let mut o = ops::open(&ctx, &arc).unwrap();
+        for p in ["other/top.txt", "other/sub/b.txt", "other/a.txt", "docs/a.txt"] {
+            assert!(o.index.get(p).is_some(), "{name}: {p} missing after the move: {:?}", o.index.entries);
+        }
+        for p in ["top.txt", "docs/sub", "docs/sub/b.txt"] {
+            assert!(o.index.get(p).is_none(), "{name}: {p} still there");
+        }
+        // refused before anything changes
+        let err = |r: super::job::OpResult<Vec<String>>| format!("{:?}", r.unwrap_err());
+        assert!(err(ops::move_entries(&ctx, &mut o, &["other".into()], "other/sub")).contains("into itself"), "{name}");
+        assert!(err(ops::move_entries(&ctx, &mut o, &["docs/a.txt".into()], "nowhere")).contains("not a folder"), "{name}");
+        assert!(err(ops::move_entries(&ctx, &mut o, &["docs/a.txt".into()], "other")).contains("already exists"), "{name}");
+        assert!(o.index.get("docs/a.txt").is_some());
+        // already in that folder: nothing to do
+        assert!(ops::move_entries(&ctx, &mut o, &["docs/a.txt".into()], "docs").unwrap().is_empty());
+        // up to the top folder
+        assert_eq!(ops::move_entries(&ctx, &mut o, &["other/sub/b.txt".into()], "").unwrap(), ["b.txt"]);
+        let mut o = ops::open(&ctx, &arc).unwrap();
+        assert!(o.index.get("b.txt").is_some() && o.index.get("other/sub/b.txt").is_none(), "{name}");
+        assert!(ops::test(&ctx, &mut o, &[]).unwrap(), "{name} still tests fine");
+        let out = d.join(format!("out-{name}"));
+        ops::extract_raw(&ctx, &mut o, &[], &out).unwrap();
+        assert_eq!(fs::read_to_string(out.join("other/top.txt")).unwrap(), "top.txt", "{name}");
+        assert_eq!(fs::read_to_string(out.join("b.txt")).unwrap(), "docs/sub/b.txt", "{name}");
+        assert_eq!(fs::read_to_string(out.join("docs/a.txt")).unwrap(), "docs/a.txt", "{name}");
+    }
+}
