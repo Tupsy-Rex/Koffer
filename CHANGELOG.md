@@ -13,6 +13,10 @@ written in Rust with Qt Quick.
 - Details view works like Dolphin's: arrows open folders in place (Right/Left keys too), folders
   show how many items they hold, and Desktop, Documents, Downloads and the other user folders
   have their own icons.
+- Back / Forward history per tab (Alt+Left / Alt+Right, toolbar arrows, mouse side buttons).
+- A menu button in the toolbar, KDE style; the classic menu bar is a setting (Ctrl+M).
+- The Wizard shows the archive and the files to pack as editable paths with Browse buttons,
+  filled in from the selection, and says what is missing before going on.
 - Archives open in that tree like folders: their contents are read in the background, folders
   inside open further, entries can be dragged out, and double-clicking one opens the archive there.
 - Progress lives in Plasma's job notification: percent, current file, time spent and left, and
@@ -64,6 +68,8 @@ written in Rust with Qt Quick.
   "..") to move them there, without extracting and repacking; Ctrl+Z moves them back.
 - The preview pane and text search read files inside ZIP and tar archives straight into
   memory: faster, and no temporary files.
+- Icons view shows thumbnails of pictures, in folders and inside archives. Folders share
+  Dolphin's thumbnail cache, so thumbnails Dolphin already made (videos too) appear at once.
 - ZIP and tar archives inside other archives (backup.zip/photos.tar.zst) open from memory:
   quicker, and nothing is written to disk to browse, preview, search, test or extract them.
 - Changes made inside an archive that sits in another archive are saved into the outer archive
@@ -72,7 +78,7 @@ written in Rust with Qt Quick.
 
 ### Tools
 - Find with text and regular-expression search inside archives, checksums (CRC32, SHA-256,
-  BLAKE3) with manifests, compare, convert, PAR2 recovery files, join volumes, benchmark.
+  BLAKE3) with manifests, compare, convert, PAR2 recovery files, join volumes.
 - Background job queue with a Jobs window; light jobs run alongside long ones.
 
 ### Desktop integration
@@ -81,4 +87,7 @@ written in Rust with Qt Quick.
 - Scriptable command line (`koffer a/x/l/t/d`) with shell completions for bash, zsh and fish.
 
 ### Quality
+- All Rust and QML, no hand-written C++: Qt calls cxx-qt-lib lacks are bound from Rust, D-Bus
+  (notifications, job tracker, KWallet, drag-out) uses zbus, file types come from the shared MIME
+  database, and thumbnails are decoded and written in Rust.
 - Unit, fuzz and UI self-tests, a 200,000-entry benchmark and a job log, all run in CI.

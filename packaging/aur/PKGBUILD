@@ -11,7 +11,7 @@ url="https://github.com/OWNER/Koffer"
 license=('GPL-3.0-or-later')
 # qqc2-desktop-style (QML style plugin) and 7zip (run as a program) are used at runtime;
 # namcap cannot see that and reports them as possibly unneeded.
-depends=('qt6-base' 'qt6-declarative' 'kirigami' 'qqc2-desktop-style' 'kwindowsystem' '7zip'
+depends=('qt6-base' 'qt6-declarative' 'kirigami' 'qqc2-desktop-style' 'kwindowsystem' 'kdeclarative' '7zip'
          'xz' 'bzip2' 'libstdc++' 'libgcc' 'glibc' 'hicolor-icon-theme')
 makedepends=('git' 'rust' 'pkgconf')
 optdepends=('par2cmdline: PAR2 recovery files and repair for any archive'
@@ -19,7 +19,7 @@ optdepends=('par2cmdline: PAR2 recovery files and repair for any archive'
             'kwallet: remember archive passwords')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
-# makepkg's LTO turns the C/C++ parts (cxx-qt host, zstd) into GCC LTO objects that the Rust
+# makepkg's LTO turns the C/C++ parts (cxx-qt's generated glue, zstd) into GCC LTO objects that the Rust
 # link step cannot read; build them as normal objects instead.
 options=('!lto')
 source=("$_pkgname::git+${KOFFER_GIT_URL:-$url.git}")

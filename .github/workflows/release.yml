@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust github-cli \
-            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style kwindowsystem breeze-icons 7zip
+            qt6-base qt6-declarative qt6-tools kirigami qqc2-desktop-style kwindowsystem kdeclarative breeze-icons 7zip
 
       - uses: actions/checkout@v4
 

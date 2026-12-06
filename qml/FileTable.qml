@@ -41,6 +41,8 @@ FocusScope {
     signal moveRequested(var names, string target)
     // the rows being dragged, and the row a drag inside the archive would move them into
     property var dragNames: []
+    // Icons view: row name -> file URL of its thumbnail (filled in by the backend as they are made)
+    property var thumbs: ({})
     property int dropRow: -1
     signal renameRequested(string oldName, string newName)
     signal sortRequested(int column)
@@ -195,6 +197,25 @@ FocusScope {
                 ft.setSelection(all.filter(function (n) { return ft.selected[n] === true }))
             }
             if (ft.currentIndex >= ft.count) ft.currentIndex = Math.max(0, ft.count - 1)
+            // another folder or archive: the old thumbnails do not belong to these names
+            if (ft.thumbsFor !== ft.model.location) { ft.thumbs = ({}); ft.thumbsFor = ft.model.location }
+            if (ft.viewMode === "icons") thumbTimer.restart()
+        }
+        function onThumbnailsReady(info) {
+            var add = JSON.parse(info), t = Object.assign({}, ft.thumbs)
+            for (var k in add) t[k] = add[k]
+            ft.thumbs = t
+        }
+    }
+    // thumbnails for the Icons view: asked for (again) when the listing or the view changes
+    property string thumbsFor: ""
+    onViewModeChanged: if (viewMode === "icons") thumbTimer.restart()
+    Timer {
+        id: thumbTimer
+        interval: 150
+        onTriggered: {
+            if (!ft.model || ft.viewMode !== "icons") return
+            ft.model.requestThumbnails(JSON.stringify(ft.allNames()))
         }
     }
 
@@ -472,6 +493,10 @@ FocusScope {
                 // inside a selected folder: part of the selection, shown lighter
                 readonly property bool isIncl: !isSel && depth > 0 && ft.selCount > 0 && ft.included(name)
                 readonly property bool isCur: index === ft.currentIndex
+                // the expand arrow's strip, left of the icon; the row's MouseArea handles its clicks
+                readonly property real arrowLeft: 4 + depth * 16
+                readonly property bool arrowHovered: ma.containsMouse && onArrow(ma.mouseX)
+                function onArrow(x) { return hasChildren && ft.columns[0] === 0 && x >= arrowLeft - 2 && x < arrowLeft + 18 }
                 width: list.contentWidth
                 height: ft.rowHeight
                 color: isSel ? sys.highlight
@@ -509,6 +534,7 @@ FocusScope {
                             readonly property int indent: 4 + rowItem.depth * 16
                             Kirigami.Icon {
                                 id: expander
+                                objectName: "expander"
                                 visible: cell.modelData === 0 && rowItem.hasChildren
                                 source: rowItem.expanded ? "go-down-symbolic" : (Qt.application.layoutDirection === Qt.RightToLeft ? "go-previous-symbolic" : "go-next-symbolic")
                                 width: 12
@@ -516,14 +542,7 @@ FocusScope {
                                 x: cell.indent + 2
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: rowItem.isSel ? sys.highlightedText : sys.text
-                                opacity: expanderMa.containsMouse ? 1 : 0.7
-                                MouseArea {
-                                    id: expanderMa
-                                    anchors.fill: parent
-                                    anchors.margins: -3
-                                    hoverEnabled: true
-                                    onClicked: ft.expandToggled(rowItem.name)
-                                }
+                                opacity: rowItem.arrowHovered ? 1 : 0.7
                             }
                             Kirigami.Icon {
                                 id: icon
@@ -554,13 +573,22 @@ FocusScope {
                     id: ma
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    hoverEnabled: true
                     property point pressAt
                     property bool dragged: false
                     property bool pendingSingle: false
-                    onPressed: (m) => ft.rowPressed(ma, rowItem.index, rowItem.isSel, m)
+                    onPressed: (m) => {
+                        // a press on the arrow opens or closes the folder in place; nothing else
+                        if (m.button === Qt.LeftButton && !m.modifiers && rowItem.onArrow(m.x)) {
+                            ma.dragged = true
+                            ft.expandToggled(rowItem.name)
+                            return
+                        }
+                        ft.rowPressed(ma, rowItem.index, rowItem.isSel, m)
+                    }
                     onReleased: ft.rowReleased(ma, rowItem.index)
                     onPositionChanged: (m) => ft.rowMoved(ma, rowItem.index, rowItem.isSel, rowItem.isUp, m)
-                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton) ft.activated(rowItem.name) }
+                    onDoubleClicked: (m) => { if (m.button === Qt.LeftButton && !rowItem.onArrow(m.x)) ft.activated(rowItem.name) }
                 }
             }
         }
@@ -575,8 +603,8 @@ FocusScope {
             clip: true
             model: ft.viewMode !== "details" ? ft.model : null
             flow: ft.viewMode === "list" ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
-            cellWidth: ft.viewMode === "list" ? 260 : 108
-            cellHeight: ft.viewMode === "list" ? ft.rowHeight : 96
+            cellWidth: ft.viewMode === "list" ? 260 : 120
+            cellHeight: ft.viewMode === "list" ? ft.rowHeight : 112
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -607,6 +635,7 @@ FocusScope {
                 readonly property bool isSel: ft.selCount >= 0 && ft.selected[name] === true && !isUp
                 readonly property bool isCur: index === ft.currentIndex
                 readonly property bool big: ft.viewMode === "icons"
+                readonly property string thumb: big && !isDir && !isUp ? (ft.thumbs[name] || "") : ""
                 width: grid.cellWidth
                 height: grid.cellHeight
 
@@ -620,17 +649,33 @@ FocusScope {
                 }
                 Kirigami.Icon {
                     source: cellItem.iconName
-                    width: cellItem.big ? 48 : 16
+                    visible: thumbImage.status !== Image.Ready
+                    width: cellItem.big ? 64 : 16
                     height: width
                     x: cellItem.big ? (parent.width - width) / 2 : 6
-                    y: cellItem.big ? 8 : (parent.height - height) / 2
+                    y: cellItem.big ? 6 : (parent.height - height) / 2
                     selected: cellItem.isSel
+                }
+                // the picture itself, once its thumbnail is ready
+                Image {
+                    id: thumbImage
+                    objectName: "thumb"
+                    visible: status === Image.Ready
+                    source: cellItem.thumb
+                    x: 8
+                    y: 6
+                    width: parent.width - 16
+                    height: 64
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    sourceSize.width: 128
+                    sourceSize.height: 128
                 }
                 Label {
                     x: cellItem.big ? 4 : 28
-                    y: cellItem.big ? 60 : 0
+                    y: cellItem.big ? 74 : 0
                     width: parent.width - (cellItem.big ? 8 : 34)
-                    height: cellItem.big ? parent.height - 62 : parent.height
+                    height: cellItem.big ? parent.height - 76 : parent.height
                     verticalAlignment: cellItem.big ? Text.AlignTop : Text.AlignVCenter
                     horizontalAlignment: cellItem.big ? Text.AlignHCenter : Text.AlignLeft
                     text: cellItem.name + (cellItem.encrypted ? "*" : "")

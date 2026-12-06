@@ -36,6 +36,7 @@ DialogWindow {
         flat.checked = !!s.flatView
         frosted.checked = !!s.translucent
         restore.checked = !!s.restoreSession
+        classicMenu.checked = !!s.classicMenu
         drops = (s.dropProfiles || []).slice()
         if (addDialogRef) {
             addDialogRef.loadProfiles()
@@ -102,6 +103,7 @@ DialogWindow {
             CheckBox { id: flat; text: qsTr("&Flat folders view inside archives") }
             CheckBox { id: restore; text: qsTr("Reopen the &tabs of the last session") }
             CheckBox { id: frosted; text: qsTr("F&rosted translucent window (blurs the desktop behind it)") }
+            CheckBox { id: classicMenu; text: qsTr("Classic &menu bar instead of the menu button (Ctrl+M)") }
             CheckBox { id: confirmDel; text: qsTr("&Confirm before moving files to the trash") }
             CheckBox { id: notify; text: qsTr("Show desktop &notifications when long operations finish") }
             CheckBox { id: tray; text: qsTr("Show progress in a Plasma notification instead of a &window") }
@@ -176,7 +178,7 @@ DialogWindow {
                 dlg.backendRef.saveSettings(JSON.stringify({
                     defaultFormat: dlg.formats[fmt.currentIndex] ? dlg.formats[fmt.currentIndex].id : "7z",
                     defaultLevel: level.currentIndex, extractToSubfolder: sub.checked, openAfterExtract: openAfter.checked,
-                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked, backupArchives: backup.checked, translucent: frosted.checked, restoreSession: restore.checked,
+                    confirmDelete: confirmDel.checked, showHidden: hidden.checked, flatView: flat.checked, notifications: notify.checked, trayProgress: tray.checked, kwallet: wallet.checked, safetyChecks: safety.checked, backupArchives: backup.checked, translucent: frosted.checked, restoreSession: restore.checked, classicMenu: classicMenu.checked,
                     dropProfiles: dlg.drops, dropDefault: dlg.dropDefaultValue()
                 }))
                 dlg.accept()

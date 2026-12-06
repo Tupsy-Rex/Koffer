@@ -13,7 +13,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust pkgconf namcap \
-            qt6-base qt6-declarative kirigami qqc2-desktop-style kwindowsystem 7zip hicolor-icon-theme
+            qt6-base qt6-declarative kirigami qqc2-desktop-style kwindowsystem kdeclarative 7zip hicolor-icon-theme
 
       - uses: actions/checkout@v4
 

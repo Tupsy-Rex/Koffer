@@ -23,9 +23,19 @@ printf '[Desktop Entry]\nType=Application\nExec=true\n' > "$DIR/riskysrc/Invoice
 rm -rf "$DIR/riskysrc"
 # a document that is a ZIP inside, for "Open inside" (Ctrl+PgDn)
 python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("mimetype", "application/vnd.oasis.opendocument.text"); z.writestr("content.xml", "<doc/>"); z.close()' "$DIR/report.odt"
+# pictures for the thumbnails of the Icons view: a PNG in a folder and the same one in a ZIP
+mkdir -p "$DIR/pics"
+python3 -c 'import sys, zlib, struct
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+w, h = 40, 30
+raw = b"".join(b"\0" + b"".join(bytes([x * 6 % 256, y * 8 % 256, 160]) for x in range(w)) for y in range(h))
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)' "$DIR/pics/dot.png"
+(cd "$DIR/pics" && 7z a -bso0 -bsp0 -tzip ../pics.zip dot.png)
 LOG="$DIR/log.txt"
 status=0
-QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
+# no display variables: the run must not touch the desktop's clipboard
+env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
     timeout 90 ./target/release/koffer --selftest "$DIR" >"$LOG" 2>&1 || status=$?
 grep -v 'portal' "$LOG" || true
 if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read property|Required property|Binding loop' "$LOG" >/dev/null; then

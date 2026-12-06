@@ -3,6 +3,8 @@ extern crate cxx_qt_lib;
 mod bridge;
 mod cli;
 mod core;
+mod host;
+mod thumbs;
 
 use serde_json::json;
 use std::path::PathBuf;
@@ -28,6 +30,32 @@ fn absolute(p: &str) -> String {
     abs.to_string_lossy().to_string()
 }
 
+/// Starts the Qt application and the QML window; returns the process exit code.
+fn run_gui(headless: bool) -> i32 {
+    use cxx_qt_lib::{QByteArray, QMap, QQmlApplicationEngine, QQuickStyle, QString, QUrl, QVariant};
+    let mut app = cxx_qt_lib_extras::QApplication::new();
+    let Some(mut a) = app.as_mut() else { return 1 };
+    a.as_mut().set_application_name(&QString::from("koffer"));
+    a.as_mut().set_application_display_name(&QString::from("Koffer"));
+    a.as_mut().set_organization_name(&QString::from("Koffer"));
+    bridge::qobject::GuiApplication::set_desktop_file_name(&QString::from("org.koffer.Koffer"));
+    if std::env::var_os("QT_QUICK_CONTROLS_STYLE").is_none_or(|s| s.is_empty()) {
+        QQuickStyle::set_style(&QString::from("org.kde.desktop"));
+    }
+    // lets the main window go translucent when the frosted setting is on
+    bridge::qobject::QQuickWindow::set_default_alpha_buffer(true);
+    let mut engine = QQmlApplicationEngine::new();
+    let Some(mut e) = engine.as_mut() else { return 1 };
+    e.as_mut().on_object_creation_failed(|_, _| std::process::exit(1)).release();
+    // the translator first, so the window's texts come out translated
+    e.as_mut().load_data(&QByteArray::from("import org.koffer.app\nTranslator {}\n"), &QUrl::from("qrc:/koffer/Translator.qml"));
+    let mut props = QMap::default();
+    props.insert(QString::from("headless"), QVariant::from(&headless));
+    e.as_mut().set_initial_properties(&props);
+    e.as_mut().load(&QUrl::from("qrc:/qt/qml/org/koffer/app/qml/Main.qml"));
+    a.exec()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     for m in core::util::migrate_legacy() {
@@ -36,7 +64,7 @@ fn main() {
     // command line mode: no window, no Qt event loop
     if args.first().map(|a| cli::COMMANDS.contains(&a.as_str())).unwrap_or(false) {
         core::util::cleanup_stale();
-        core::ops::set_trash_fn(bridge::qobject::move_to_trash);
+        core::ops::set_trash_fn(host::move_to_trash);
         let code = cli::run(&args, &mut std::io::stdout());
         core::util::cleanup_temp();
         std::process::exit(code);
@@ -72,8 +100,8 @@ fn main() {
     core::util::cleanup_stale();
     let headless = req["mode"] != "browse" && req["mode"] != "selftest" && req["mode"] != "bench" && req["mode"] != "screenshots";
     let _ = bridge::STARTUP.set(req);
-    core::ops::set_trash_fn(bridge::qobject::move_to_trash);
-    let code = bridge::qobject::koffer_run(headless);
+    core::ops::set_trash_fn(host::move_to_trash);
+    let code = run_gui(headless);
     core::util::cleanup_temp();
     std::process::exit(code);
 }

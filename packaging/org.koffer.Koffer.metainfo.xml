@@ -42,6 +42,10 @@
       <caption>Archive name and parameters</caption>
       <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/add.png</image>
     </screenshot>
+    <screenshot>
+      <caption>Photos inside a ZIP as thumbnails</caption>
+      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/icons.png</image>
+    </screenshot>
   </screenshots>
   <launchable type="desktop-id">org.koffer.Koffer.desktop</launchable>
   <categories>

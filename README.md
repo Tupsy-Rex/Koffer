@@ -8,6 +8,8 @@ A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayl
 |---|---|---|
 | ![Inside project-backup.7z with README.md previewed](docs/screenshots/archive.png) | ![Extraction path and options](docs/screenshots/extract.png) | ![Archive name and parameters](docs/screenshots/add.png) |
 
+![Photos inside Holiday photos.zip shown as thumbnails in the Icons view](docs/screenshots/icons.png)
+
 ## Features
 
 - Toolbar: **Add, Extract To, Test, View, Delete, Find, Wizard, Info, Repair**
@@ -33,7 +35,9 @@ A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayl
 
 ## Build & install
 
-Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, `7zip`.
+Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, `kwindowsystem` (development files), `kdeclarative` (its `kquickcontrolsaddons` QML module), `7zip`.
+
+The code is all Rust and QML: Qt calls that cxx-qt-lib does not wrap are bound from Rust (`src/bridge.rs`), D-Bus goes through zbus, and file types come from the shared MIME database.
 
 ```sh
 ./install.sh      # builds and installs to ~/.local

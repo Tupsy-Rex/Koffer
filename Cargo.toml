@@ -23,6 +23,14 @@ blake3 = "1"
 crc32fast = "1"
 regex = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2", "bzip2", "deflate64", "lzma", "xz", "zstd", "time"] }
+zbus = "5"
+md-5 = "0.11.0"
+percent-encoding = "2.3.2"
+trash = "5.4.0"
+png = "0.18.1"
+cxx-qt-lib-extras = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm"] }
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

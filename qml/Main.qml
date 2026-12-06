@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
+import org.kde.kquickcontrolsaddons as KQuickAddons
 import org.koffer.app
 
 ApplicationWindow {
@@ -23,12 +24,31 @@ ApplicationWindow {
     // Frosted mode: the window paints a see-through tint and KWin blurs what is behind it.
     color: backend.translucent ? Qt.rgba(sys.window.r, sys.window.g, sys.window.b, 0.6) : sys.window
     // the blur request needs a real (shown) window, so repeat it once the window is visible
-    onVisibleChanged: if (visible) backend.applyWindowEffects()
+    onVisibleChanged: if (visible) backend.applyWindowEffects(root)
+
+    KQuickAddons.Clipboard { id: clipboard }
+
+    // Local paths on the clipboard: copied files, or lines of text that are absolute paths.
+    function pastePaths() {
+        if (clipboard.formats.indexOf("text/uri-list") >= 0) {
+            var urls = clipboard.contentFormat("text/uri-list") || []
+            var list = []
+            for (var i = 0; i < urls.length; i++) {
+                var u = urls[i].toString()
+                if (u.startsWith("file://"))
+                    list.push(u)
+            }
+            return root.parseOr(backend.urlPaths(JSON.stringify(list)), [])
+        }
+        var text = clipboard.contentFormat("text/plain") || ""
+        return text.toString().split("\n").map(function (l) { return l.trim() }).filter(function (l) { return l.startsWith("/") })
+    }
 
     SystemPalette { id: sys; colorGroup: SystemPalette.Active }
 
     Backend {
         id: backend
+        onTranslucentChanged: backend.applyWindowEffects(root)
         onSelectNames: (names) => table.focusNames(JSON.parse(names))
         onError: (message) => messages.showText("Koffer", message, root.headless)
         onPasswordNeeded: (archive, wrong) => passwordDialog.ask(archive, wrong)
@@ -251,8 +271,6 @@ ApplicationWindow {
         } else if (kind === "find") {
             findDialog.setResults(parseOr(data, []))
             return
-        } else if (kind === "benchmark") {
-            if (ok) { messages.showText("Benchmark", parseOr(data, {}).text || "", false); return }
         } else if (kind === "test") {
             if (!cancelled) {
                 messages.showList(ok ? "Test archive" : "Diagnostic messages", message, parseOr(data, []), root.headless)
@@ -292,7 +310,12 @@ ApplicationWindow {
     Action { id: actDelete; text: qsTr("&Delete"); icon.name: "edit-delete"; shortcut: "Del"; onTriggered: root.doDelete() }
     Action { id: actRename; text: qsTr("&Rename"); icon.name: "edit-rename"; shortcut: "F2"; onTriggered: table.startRename() }
     Action { id: actFind; text: qsTr("&Find"); icon.name: "edit-find"; shortcut: "F3"; onTriggered: findDialog.open() }
-    Action { id: actWizard; text: qsTr("&Wizard"); icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: wizard.start() }
+    Action { id: actWizard; text: qsTr("&Wizard"); icon.name: "tools-wizard"; shortcut: "Alt+Z"; onTriggered: root.startWizard() }
+    // the Wizard starts from the selected files (when browsing folders) and the current folder
+    function startWizard() {
+        var sel = backend.inArchive ? [] : backend.fullPaths(root.sel()).split("\n").filter(function (p) { return p.length > 0 })
+        wizard.start(sel, backend.inArchive ? "" : backend.location)
+    }
     Action { id: actInfo; text: qsTr("&Info"); icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
     Action { id: actRepair; text: qsTr("&Repair"); icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
     Action {
@@ -303,12 +326,19 @@ ApplicationWindow {
         onTriggered: if (table.currentName() !== "" && table.currentName() !== "..") backend.openInside(table.currentName())
     }
     Action { id: actUp; text: qsTr("Up one level"); icon.name: "go-up"; shortcut: "Alt+Up"; onTriggered: backend.goUp() }
+    Action { id: actBack; text: qsTr("&Back"); icon.name: "go-previous"; shortcut: StandardKey.Back; enabled: backend.canGoBack; onTriggered: backend.goBack() }
+    Action { id: actForward; text: qsTr("&Forward"); icon.name: "go-next"; shortcut: StandardKey.Forward; enabled: backend.canGoForward; onTriggered: backend.goForward() }
+    // the mouse's side buttons, anywhere in the window (nothing else takes them)
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        onTapped: (point, button) => button === Qt.BackButton ? actBack.trigger() : actForward.trigger()
+    }
     Action { id: actRefresh; text: qsTr("&Refresh"); icon.name: "view-refresh"; shortcut: "F5"; onTriggered: backend.refresh() }
     Action { id: actOpen; text: qsTr("&Open archive..."); icon.name: "document-open"; shortcut: "Ctrl+O"; onTriggered: openArchivePicker.open() }
     Action { id: actPassword; text: qsTr("Set default &password..."); icon.name: "document-encrypt"; shortcut: "Ctrl+P"; onTriggered: defaultPassword.ask() }
     Action { id: actCopy; text: qsTr("&Copy files to clipboard"); icon.name: "edit-copy"; shortcut: "Ctrl+C"; onTriggered: backend.copyFiles(root.sel()) }
-    Action { id: actCopyNames; text: qsTr("Copy full &names to clipboard"); shortcut: "Ctrl+Shift+C"; onTriggered: backend.copyNames(root.sel()) }
-    Action { id: actPaste; text: qsTr("&Paste files from clipboard"); icon.name: "edit-paste"; shortcut: "Ctrl+V"; onTriggered: root.addExternal(root.parseOr(backend.pastePaths(), [])) }
+    Action { id: actCopyNames; text: qsTr("Copy full &names to clipboard"); shortcut: "Ctrl+Shift+C"; onTriggered: clipboard.content = backend.fullPaths(root.sel()) }
+    Action { id: actPaste; text: qsTr("&Paste files from clipboard"); icon.name: "edit-paste"; shortcut: "Ctrl+V"; onTriggered: root.addExternal(root.pastePaths()) }
     Action { id: actSelectAll; text: qsTr("Select &all"); icon.name: "edit-select-all"; shortcut: "Ctrl+A"; onTriggered: table.selectAll() }
     Action { id: actNewFolder; text: qsTr("Create a new &folder"); icon.name: "folder-new"; shortcut: "F7"; enabled: !backend.inArchive; onTriggered: textPrompt.ask("Create a new folder", "Folder name:", "New folder", function (n) { backend.makeDir(backend.location, n) }) }
     Action { id: actQuit; text: qsTr("E&xit"); icon.name: "application-exit"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
@@ -371,131 +401,167 @@ ApplicationWindow {
         table.view().positionViewAtIndex(table.currentIndex, ListView.Contain)
     }
     Shortcut { sequence: "F9"; onActivated: root.previewOn = !root.previewOn }
-    Action { id: actBenchmark; text: qsTr("&Benchmark"); icon.name: "speedometer"; shortcut: "Alt+B"; onTriggered: backend.startBenchmark() }
 
     // ---------- menus ----------
 
-    menuBar: MenuBar {
-        background.opacity: backend.translucent ? 0 : 1
-        Menu {
-            title: qsTr("&File")
-            MenuItem { action: actOpen }
+    // The menus, made twice: for the menu button (KDE style, the default) and for the classic
+    // menu bar (Options > Settings, or Ctrl+M).
+    Component {
+        id: fileMenu
             Menu {
-                id: recentMenu
-                title: qsTr("&Recent archives")
-                icon.name: "document-open-recent"
-                onAboutToShow: root.recentList = root.parseOr(backend.recentArchives(), [])
+                title: qsTr("&File")
+                MenuItem { action: actOpen }
+                Menu {
+                    id: recentMenu
+                    title: qsTr("&Recent archives")
+                    icon.name: "document-open-recent"
+                    onAboutToShow: root.recentList = root.parseOr(backend.recentArchives(), [])
+                    Instantiator {
+                        model: root.recentList
+                        delegate: MenuItem {
+                            required property var modelData
+                            text: modelData.substring(modelData.lastIndexOf("/") + 1) + "  —  " + modelData.substring(0, modelData.lastIndexOf("/"))
+                            icon.name: "package-x-generic"
+                            onTriggered: backend.navigate(modelData)
+                        }
+                        onObjectAdded: (index, object) => recentMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => recentMenu.removeItem(object)
+                    }
+                    MenuSeparator {}
+                    MenuItem { text: qsTr("&Clear list"); enabled: root.recentList.length > 0; onTriggered: { backend.clearRecent(); root.recentList = [] } }
+                }
+                MenuItem { action: actNewTab }
+                MenuItem { action: actCloseTab }
+                MenuItem { action: actPassword }
+                MenuSeparator {}
+                MenuItem { action: actCopy }
+                MenuItem { action: actPaste }
+                MenuItem { action: actCopyNames }
+                MenuSeparator {}
+                MenuItem { action: actSelectAll }
+                MenuItem { text: qsTr("Select group\tGray +"); onTriggered: root.selectGroup("select") }
+                MenuItem { text: qsTr("Deselect group\tGray -"); onTriggered: root.selectGroup("deselect") }
+                MenuItem { text: qsTr("Invert selection\tGray *"); onTriggered: root.selectGroup("invert") }
+                MenuSeparator {}
+                MenuItem { action: actNewFolder }
+                MenuSeparator {}
+                MenuItem { action: actQuit }
+            }
+    }
+    Component {
+        id: commandsMenu
+            Menu {
+                title: qsTr("&Commands")
+                onAboutToShow: root.refreshUndo()
+                MenuItem { action: actUndo }
+                MenuSeparator {}
+                MenuItem { action: actAdd; text: qsTr("Add files to archive") }
+                MenuItem { action: actExtract; text: qsTr("Extract to the specified folder") }
+                MenuItem { action: actTest; text: qsTr("Test archived files") }
+                MenuItem { action: actView; text: qsTr("View file") }
+                MenuItem { action: actOpenInside; text: qsTr("Open file as archive") }
+                MenuItem { action: actDelete; text: qsTr("Delete files") }
+                MenuItem { action: actRename; text: qsTr("Rename file") }
+                MenuSeparator {}
+                MenuItem { action: actExtractNow }
+                MenuItem { action: actExtractSmart }
+                MenuItem { action: actInfo; text: qsTr("Show information") }
+                MenuItem { action: actComment }
+            }
+    }
+    Component {
+        id: toolsMenu
+            Menu {
+                title: qsTr("Tool&s")
+                MenuItem { action: actWizard }
+                MenuItem { action: actFind; text: qsTr("Find files") }
+                MenuItem { action: actRepair; text: qsTr("Repair archive") }
+                MenuItem { action: actProtect }
+                MenuSeparator {}
+                MenuItem { action: actChecksums }
+                MenuItem { action: actVerify }
+                MenuSeparator {}
+                MenuItem { action: actCompareFolder }
+                MenuItem { action: actCompareArchive }
+                MenuSeparator {}
+                MenuItem { action: actConvert }
+                MenuItem { action: actJoin }
+                MenuSeparator {}
+                MenuItem { action: actJobs }
+            }
+    }
+    Component {
+        id: favoritesMenu
+            Menu {
+                id: favMenu
+                title: qsTr("Fav&orites")
+                onAboutToShow: root.refreshFavorites()
+                MenuItem { action: actAddFav }
+                MenuItem { text: qsTr("&Organize favorites..."); onTriggered: favoritesDialog.openList() }
+                MenuSeparator {}
                 Instantiator {
-                    model: root.recentList
+                    model: root.favorites
                     delegate: MenuItem {
                         required property var modelData
-                        text: modelData.substring(modelData.lastIndexOf("/") + 1) + "  —  " + modelData.substring(0, modelData.lastIndexOf("/"))
-                        icon.name: "package-x-generic"
-                        onTriggered: backend.navigate(modelData)
+                        text: modelData.name
+                        icon.name: modelData.path.indexOf(".") > 0 && backend.isArchiveName(modelData.path) ? "package-x-generic" : "folder"
+                        onTriggered: backend.navigate(modelData.path)
                     }
-                    onObjectAdded: (index, object) => recentMenu.insertItem(index, object)
-                    onObjectRemoved: (index, object) => recentMenu.removeItem(object)
+                    onObjectAdded: (index, object) => favMenu.insertItem(index + 3, object)
+                    onObjectRemoved: (index, object) => favMenu.removeItem(object)
                 }
-                MenuSeparator {}
-                MenuItem { text: qsTr("&Clear list"); enabled: root.recentList.length > 0; onTriggered: { backend.clearRecent(); root.recentList = [] } }
             }
-            MenuItem { action: actNewTab }
-            MenuItem { action: actCloseTab }
-            MenuItem { action: actPassword }
-            MenuSeparator {}
-            MenuItem { action: actCopy }
-            MenuItem { action: actPaste }
-            MenuItem { action: actCopyNames }
-            MenuSeparator {}
-            MenuItem { action: actSelectAll }
-            MenuItem { text: qsTr("Select group\tGray +"); onTriggered: root.selectGroup("select") }
-            MenuItem { text: qsTr("Deselect group\tGray -"); onTriggered: root.selectGroup("deselect") }
-            MenuItem { text: qsTr("Invert selection\tGray *"); onTriggered: root.selectGroup("invert") }
-            MenuSeparator {}
-            MenuItem { action: actNewFolder }
-            MenuSeparator {}
-            MenuItem { action: actQuit }
-        }
-        Menu {
-            title: qsTr("&Commands")
-            onAboutToShow: root.refreshUndo()
-            MenuItem { action: actUndo }
-            MenuSeparator {}
-            MenuItem { action: actAdd; text: qsTr("Add files to archive") }
-            MenuItem { action: actExtract; text: qsTr("Extract to the specified folder") }
-            MenuItem { action: actTest; text: qsTr("Test archived files") }
-            MenuItem { action: actView; text: qsTr("View file") }
-            MenuItem { action: actOpenInside; text: qsTr("Open file as archive") }
-            MenuItem { action: actDelete; text: qsTr("Delete files") }
-            MenuItem { action: actRename; text: qsTr("Rename file") }
-            MenuSeparator {}
-            MenuItem { action: actExtractNow }
-        MenuItem { action: actExtractSmart }
-            MenuItem { action: actExtractSmart }
-            MenuItem { action: actInfo; text: qsTr("Show information") }
-            MenuItem { action: actComment }
-        }
-        Menu {
-            title: qsTr("Tool&s")
-            MenuItem { action: actWizard }
-            MenuItem { action: actFind; text: qsTr("Find files") }
-            MenuItem { action: actRepair; text: qsTr("Repair archive") }
-            MenuItem { action: actProtect }
-            MenuSeparator {}
-            MenuItem { action: actChecksums }
-            MenuItem { action: actVerify }
-            MenuSeparator {}
-            MenuItem { action: actCompareFolder }
-            MenuItem { action: actCompareArchive }
-            MenuSeparator {}
-            MenuItem { action: actConvert }
-            MenuItem { action: actJoin }
-            MenuSeparator {}
-            MenuItem { action: actJobs }
-            MenuSeparator {}
-            MenuItem { action: actBenchmark }
-        }
-        Menu {
-            id: favMenu
-            title: qsTr("Fav&orites")
-            onAboutToShow: root.refreshFavorites()
-            MenuItem { action: actAddFav }
-            MenuItem { text: qsTr("&Organize favorites..."); onTriggered: favoritesDialog.openList() }
-            MenuSeparator {}
-            Instantiator {
-                model: root.favorites
-                delegate: MenuItem {
-                    required property var modelData
-                    text: modelData.name
-                    icon.name: modelData.path.indexOf(".") > 0 && backend.isArchiveName(modelData.path) ? "package-x-generic" : "folder"
-                    onTriggered: backend.navigate(modelData.path)
-                }
-                onObjectAdded: (index, object) => favMenu.insertItem(index + 3, object)
-                onObjectRemoved: (index, object) => favMenu.removeItem(object)
-            }
-        }
-        Menu {
-            title: qsTr("O&ptions")
-            MenuItem { action: actSettings }
-            MenuSeparator {}
-            MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+    }
+    Component {
+        id: optionsMenu
             Menu {
-                title: qsTr("&View")
-                MenuItem { action: actViewDetails }
-                MenuItem { action: actViewList }
-                MenuItem { action: actViewIcons }
+                title: qsTr("O&ptions")
+                MenuItem { action: actSettings }
+                MenuSeparator {}
+                MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
+                Menu {
+                    title: qsTr("&View")
+                    MenuItem { action: actViewDetails }
+                    MenuItem { action: actViewList }
+                    MenuItem { action: actViewIcons }
+                }
+                MenuItem { text: qsTr("&Preview pane") + "\tF9"; checkable: true; checked: root.previewOn; onTriggered: root.previewOn = !root.previewOn }
+                MenuItem { text: qsTr("&Flat folders view"); checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
+                MenuSeparator {}
+                MenuItem { action: actRefresh }
             }
-            MenuItem { text: qsTr("&Preview pane") + "\tF9"; checkable: true; checked: root.previewOn; onTriggered: root.previewOn = !root.previewOn }
-            MenuItem { text: qsTr("&Flat folders view"); checkable: true; checked: backend.flatView; onTriggered: backend.toggleFlat() }
-            MenuSeparator {}
-            MenuItem { action: actRefresh }
-        }
-        Menu {
-            title: qsTr("&Help")
-            MenuItem { text: qsTr("&User guide") + "\tF1"; icon.name: "help-contents"; onTriggered: guideWindow.open() }
-            MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "koffer.log" }) }
-            MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
-            MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText(qsTr("About Koffer"), "Koffer " + backend.version() + "\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+    }
+    Component {
+        id: helpMenu
+            Menu {
+                title: qsTr("&Help")
+                MenuItem { text: qsTr("&User guide") + "\tF1"; icon.name: "help-contents"; onTriggered: guideWindow.open() }
+                MenuItem { text: qsTr("Show &log"); icon.name: "text-x-log"; onTriggered: viewer.openFile({ path: backend.logPath(), name: "koffer.log" }) }
+                MenuItem { text: qsTr("&Keyboard shortcuts"); icon.name: "help-keybord-shortcuts"; onTriggered: messages.showText("Keyboard shortcuts", root.shortcutHelp, false) }
+                MenuItem { text: qsTr("&About Koffer"); icon.name: "help-about"; onTriggered: messages.showText(qsTr("About Koffer"), "Koffer " + backend.version() + "\n\nArchive manager for KDE Plasma, written in Rust with Qt Quick.\n\n7z, ZIP, RAR (extract), TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST and everything else 7-Zip can read.\nCreating RAR archives needs the 'rar' command line tool.", false) }
+            }
+    }
+    readonly property var menuComponents: [fileMenu, commandsMenu, toolsMenu, favoritesMenu, optionsMenu, helpMenu]
+    property bool classicMenu: false
+    function setClassicMenu(on) {
+        root.classicMenu = on
+        actMenuBar.checked = on
+        backend.saveSettings(JSON.stringify({ classicMenu: on }))
+    }
+    Action { id: actMenuBar; text: qsTr("Show &menu bar"); icon.name: "show-menu"; shortcut: "Ctrl+M"; checkable: true; onTriggered: root.setClassicMenu(checked) }
+
+    menuBar: MenuBar {
+        id: classicBar
+        visible: root.classicMenu
+        background.opacity: backend.translucent ? 0 : 1
+        Component.onCompleted: root.menuComponents.forEach(function (c) { classicBar.addMenu(c.createObject(classicBar)) })
+    }
+    Menu {
+        id: hamburgerMenu
+        Component.onCompleted: {
+            root.menuComponents.forEach(function (c) { hamburgerMenu.addMenu(c.createObject(hamburgerMenu)) })
+            hamburgerMenu.addItem(Qt.createQmlObject("import QtQuick.Controls; MenuSeparator {}", hamburgerMenu))
+            hamburgerMenu.addAction(actMenuBar)
         }
     }
 
@@ -532,7 +598,7 @@ ApplicationWindow {
         function onAboutToQuit() { if (root.startup.mode === "browse" && !root.headless) backend.saveSession() }
     }
 
-    readonly property string shortcutHelp: "Alt+A\tAdd files to archive\nAlt+E\tExtract to the specified folder\nAlt+W\tExtract without confirmation\nAlt+T\tTest archived files\nAlt+V\tView file\nDel\tDelete files\nF2\tRename\nF3\tFind files\nAlt+I\tShow information\nAlt+R\tRepair archive\nAlt+Z\tWizard\nAlt+B\tBenchmark\nEnter\tOpen folder / archive / file\nBackspace\tUp one level\nInsert\tSelect and move down\nSpace\tToggle selection\nGray + / - / *\tSelect / deselect / invert group\nCtrl+A\tSelect all\nCtrl+C / Ctrl+V\tCopy / paste files\nCtrl+O\tOpen archive\nCtrl+P\tSet default password\nCtrl+F\tAdd to favorites\nCtrl+S\tSettings\nF5\tRefresh\nF7\tCreate a new folder"
+    readonly property string shortcutHelp: "Alt+A\tAdd files to archive\nAlt+E\tExtract to the specified folder\nAlt+W\tExtract without confirmation\nAlt+T\tTest archived files\nAlt+V\tView file\nDel\tDelete files\nF2\tRename\nF3\tFind files\nAlt+I\tShow information\nAlt+R\tRepair archive\nAlt+Z\tWizard\nEnter\tOpen folder / archive / file\nBackspace\tUp one level\nAlt+Left / Alt+Right\tBack / forward (also the mouse's side buttons)\nInsert\tSelect and move down\nSpace\tToggle selection\nGray + / - / *\tSelect / deselect / invert group\nCtrl+A\tSelect all\nCtrl+C / Ctrl+V\tCopy / paste files\nCtrl+O\tOpen archive\nCtrl+P\tSet default password\nCtrl+F\tAdd to favorites\nCtrl+S\tSettings\nCtrl+M\tShow or hide the menu bar\nF5\tRefresh\nF7\tCreate a new folder"
 
     // ---------- toolbar + address bar ----------
 
@@ -542,6 +608,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             background.opacity: backend.translucent ? 0 : 1
             RowLayout {
+                width: parent.width
                 spacing: 2
                 Repeater {
                     model: [actAdd, actExtract, actTest, actView, actDelete, actFind, actWizard, actInfo, actRepair]
@@ -558,6 +625,21 @@ ApplicationWindow {
                         ToolTip.delay: 700
                         ToolTip.text: modelData.text.replace("&", "") + "  (" + modelData.shortcut + ")"
                     }
+                }
+                Item { Layout.fillWidth: true }
+                ToolButton {
+                    id: hamburgerButton
+                    objectName: "hamburger"
+                    visible: !root.classicMenu
+                    icon.name: "application-menu"
+                    icon.width: 22
+                    icon.height: 22
+                    Layout.alignment: Qt.AlignVCenter
+                    focusPolicy: Qt.NoFocus
+                    down: hamburgerMenu.visible
+                    onPressed: hamburgerMenu.visible ? hamburgerMenu.close() : hamburgerMenu.popup(hamburgerButton, hamburgerButton.width - hamburgerMenu.width, hamburgerButton.height)
+                    ToolTip.visible: hovered && !hamburgerMenu.visible
+                    ToolTip.text: qsTr("Menu")
                 }
             }
         }
@@ -603,6 +685,20 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.margins: 4
             spacing: 4
+            ToolButton {
+                action: actBack
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Back (Alt+Left)")
+            }
+            ToolButton {
+                action: actForward
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Forward (Alt+Right)")
+            }
             ToolButton {
                 action: actUp
                 display: AbstractButton.IconOnly
@@ -971,7 +1067,16 @@ ApplicationWindow {
             addDialog.openWith(d)
         }
     }
-    SettingsDialog { id: settingsDialog; transientParent: root.ownerWindow; backendRef: backend; addDialogRef: addDialog }
+    SettingsDialog {
+        id: settingsDialog
+        transientParent: root.ownerWindow
+        backendRef: backend
+        addDialogRef: addDialog
+        onAcceptedSignal: {
+            root.classicMenu = root.parseOr(backend.settings(), {}).classicMenu === true
+            actMenuBar.checked = root.classicMenu
+        }
+    }
     MessagesDialog { id: messages; transientParent: root.ownerWindow; onClosedForQuit: root.finishHeadless() }
     FavoritesDialog { id: favoritesDialog; transientParent: root.ownerWindow; backendRef: backend; onChanged: root.refreshFavorites() }
     TextPrompt { id: textPrompt; transientParent: root.ownerWindow }
@@ -1057,7 +1162,7 @@ ApplicationWindow {
     // ---------- startup / command line ----------
 
     Component.onCompleted: {
-        backend.applyWindowEffects()
+        backend.applyWindowEffects(root)
         root.startup = root.parseOr(backend.startup(), { mode: "browse" })
         var s = root.startup
         var files = s.files || []
@@ -1109,6 +1214,8 @@ ApplicationWindow {
         refreshUndo()
         refreshFavorites()
         root.previewOn = root.parseOr(backend.settings(), {}).previewPane === true
+        root.classicMenu = root.parseOr(backend.settings(), {}).classicMenu === true
+        actMenuBar.checked = root.classicMenu
         var vm = root.parseOr(backend.settings(), {}).viewMode
         if (vm === "list" || vm === "icons") table.viewMode = vm
         table.forceActiveFocus()
@@ -1179,7 +1286,7 @@ ApplicationWindow {
         // lets the scene settle (layout, icons, delegates) for `n` ticks of 100 ms
         function settle(n) { return ++ticks >= n }
         function grab(win, file) {
-            var ok = backend.saveWindowImage(win.title, out + "/" + file)
+            var ok = backend.saveWindowImage(win, out + "/" + file)
             console.log((ok ? "saved " : "FAIL  ") + file)
             if (!ok) failures++
         }
@@ -1223,7 +1330,26 @@ ApplicationWindow {
                     addDialog.openWith(root.parseOr(backend.addDefaults("[]", JSON.stringify([dir + "/Photos"])), {}))
                     return true
                 },
-                function () { if (!settle(10)) return false; grab(addDialog, "add.png"); addDialog.close(); return true }
+                function () { if (!settle(10)) return false; grab(addDialog, "add.png"); addDialog.close(); return true },
+                // photos inside a ZIP, as thumbnails in the Icons view
+                function () { backend.navigate(dir + "/Holiday photos.zip"); return true },
+                function () {
+                    if (backend.busy || !backend.inArchive || table.indexOfName("Photos") < 0) return false
+                    root.activate("Photos")
+                    return true
+                },
+                function () {
+                    if (backend.busy || table.indexOfName("Harbour.jpg") < 0) return false
+                    table.viewMode = "icons"
+                    table.setSelection([])
+                    return true
+                },
+                function () {
+                    if (Object.keys(table.thumbs).length < 6 && ++ticks < 150) return false
+                    ticks = 0
+                    return true
+                },
+                function () { if (!settle(10)) return false; grab(root, "icons.png"); table.viewMode = "details"; return true }
             ]
             step = 0
             shotTimer.start()
@@ -1345,6 +1471,27 @@ ApplicationWindow {
                     check(JSON.stringify(table.targetNames()) === '["docs"]', "clicking a row selects exactly it")
                     check(backend.selectionText(JSON.stringify(table.selectedNames())) === "docs", "status bar shows the selected item's name: " + backend.selectionText(JSON.stringify(table.selectedNames())))
                     check(/^\d+ folders?, \d+ files \(.+\)$/.test(backend.totalText), "status bar totals read like Dolphin: " + backend.totalText)
+                    return true
+                },
+                function () {
+                    // real clicks on the arrows (mouse press and release through the window)
+                    var mouse = Qt.createQmlObject("import QtTest; TestCase { when: false }", root)
+                    function clickArrow(name) {
+                        var it = table.delegateItem(table.indexOfName(name))
+                        var arrow = it ? selftest.findByName(it, "expander") : null
+                        if (!arrow || !arrow.visible) return false
+                        mouse.mouseClick(arrow, arrow.width / 2, arrow.height / 2, Qt.LeftButton)
+                        return true
+                    }
+                    var log = []
+                    log.push(clickArrow("docs") && table.indexOfName("docs/sub") >= 0)
+                    log.push(clickArrow("docs") && table.indexOfName("docs/sub") < 0)
+                    log.push(clickArrow("docs") && table.indexOfName("docs/sub") >= 0)
+                    log.push(clickArrow("docs/sub") && table.indexOfName("docs/sub/notes.md") >= 0)
+                    log.push(clickArrow("docs") && table.indexOfName("docs/sub") < 0)
+                    mouse.destroy()
+                    check(log.every(function (x) { return x }), "clicking the arrows opens and closes folders in place: " + JSON.stringify(log))
+                    if (table.indexOfName("docs/sub") >= 0) backend.toggleExpand("docs")
                     return true
                 },
                 function () {
@@ -1486,8 +1633,16 @@ ApplicationWindow {
                           && settingsDialog.dropChoices.length === 3, "Settings adds a drop profile: " + settingsDialog.dropChoices)
                     findDialog.open()
                     check(findDialog.visible, "Find dialog opens")
-                    wizard.start()
-                    check(wizard.visible, "Wizard opens")
+                    wizard.start([dir + "/demo.7z"], dir)
+                    check(wizard.visible && wizard.choice === 0, "Wizard opens, set to unpack the selected archive")
+                    wizard.step = 1
+                    var wa = selftest.findByName(wizard.contentItem, "wizardArchive"), wi = selftest.findByName(wizard.contentItem, "wizardItems")
+                    check(wa !== null && wa.text === dir + "/demo.7z" && wizard.problem === "", "its archive field shows the selected archive's path: " + (wa ? wa.text : "none"))
+                    wizard.choice = 1
+                    wi.text = dir + "/docs; " + dir + "/risky.zip"
+                    check(wizard.problem === "" && wizard.items().length === 2, "files and folders to pack can be typed, several separated by ';'")
+                    wi.text = dir + "/no-such-folder"
+                    check(wizard.problem !== "", "a path that does not exist is pointed out: " + wizard.problem)
                     favoritesDialog.openList()
                     check(favoritesDialog.visible, "Favorites dialog opens")
                     messages.showText("Self-test", "message", false)
@@ -1867,6 +2022,77 @@ ApplicationWindow {
                     check(root.tabList[1].title === "demo.7z", "tab title follows the location: " + root.tabList[1].title)
                     backend.closeTab(1)
                     check(root.tabList.length === 1 && !backend.inArchive && backend.location === dir, "closing the tab returns to the remaining one")
+                    // thumbnails in the Icons view: a picture on disk, then the same one inside a ZIP
+                    backend.navigate(dir + "/pics")
+                    table.viewMode = "icons"
+                    return true
+                },
+                function () {
+                    if (backend.busy || backend.location !== dir + "/pics" || !table.thumbs["dot.png"]) return false
+                    check(/^file:\/\/.*\/thumbnails\/normal\/[0-9a-f]{32}\.png$/.test(table.thumbs["dot.png"]),
+                          "a picture on disk gets a thumbnail in the shared freedesktop cache: " + table.thumbs["dot.png"])
+                    backend.navigate(dir + "/pics.zip")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.inArchive || !table.thumbs["dot.png"]) return false
+                    check(/\/koffer\/thumbnails\/[0-9a-f]{32}\.png$/.test(table.thumbs["dot.png"]), "a picture inside a ZIP gets a thumbnail too: " + table.thumbs["dot.png"])
+                    var i = table.indexOfName("dot.png"), it = table.delegateItem(i)
+                    var img = it ? selftest.findByName(it, "thumb") : null
+                    check(img !== null && img.source.toString() === table.thumbs["dot.png"], "the Icons view shows it in place of the icon")
+                    table.viewMode = "details"
+                    backend.navigate(dir)
+                    return true
+                },
+                function () {
+                    if (backend.busy || backend.location !== dir) return false
+                    // the clipboard (the test runs without a display, so the system clipboard that
+                    // takes file lists is out of reach): what Ctrl+C copies, and Ctrl+V of text
+                    var copied = root.parseOr(backend.copyFiles(JSON.stringify(["demo.7z"])), [])
+                    check(copied.length === 1 && copied[0] === dir + "/demo.7z", "Ctrl+C copies the selected files: " + JSON.stringify(copied))
+                    var pasted
+                    clipboard.content = backend.fullPaths(JSON.stringify(["risky.zip"]))
+                    pasted = root.pastePaths()
+                    check(pasted.length === 1 && pasted[0] === dir + "/risky.zip", "a full name copied as text pastes as that file: " + JSON.stringify(pasted))
+                    // Back / Forward (Alt+Left / Alt+Right, the mouse's side buttons)
+                    backend.navigate(dir + "/docs")
+                    check(backend.canGoBack && !backend.canGoForward, "a visited folder can be left with Back")
+                    actBack.trigger()
+                    check(backend.location === dir && backend.canGoForward, "Back returns to the folder before: " + backend.location)
+                    actForward.trigger()
+                    check(backend.location === dir + "/docs" && !backend.canGoForward, "Forward goes there again: " + backend.location)
+                    actBack.trigger()
+                    backend.navigate(dir + "/demo.7z")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.inArchive) return false
+                    actBack.trigger()
+                    check(!backend.inArchive && backend.location === dir, "Back leaves an archive for the folder it was opened from: " + backend.location)
+                    actForward.trigger()
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.inArchive) return false
+                    check(backend.location.endsWith("/demo.7z") && backend.canGoBack && !backend.canGoForward, "Forward reopens the archive: " + backend.location)
+                    actBack.trigger()
+                    return true
+                },
+                function () {
+                    if (backend.busy || backend.inArchive) return false
+                    check(backend.location === dir && backend.canGoForward, "the history survives the round trip")
+                    // menus: a menu button by default, the classic menu bar on request (Ctrl+M)
+                    var burger = hamburgerButton
+                    check(burger !== null && burger.visible && !classicBar.visible && hamburgerMenu.count === 8,
+                          "the menu button holds the six menus and the menu bar toggle: " + hamburgerMenu.count)
+                    var tools = hamburgerMenu.menuAt(2), texts = []
+                    for (var t = 0; t < tools.count; t++) if (tools.itemAt(t) && tools.itemAt(t).text) texts.push(tools.itemAt(t).text)
+                    check(tools.title === "Tool&s" && texts.join().indexOf("Benchmark") < 0 && texts.join().indexOf("Wizard") >= 0, "Tools has no Benchmark: " + texts.join(" | "))
+                    actMenuBar.trigger()
+                    check(classicBar.visible && classicBar.count === 6 && !burger.visible && root.parseOr(backend.settings(), {}).classicMenu === true,
+                          "Ctrl+M shows the classic menu bar instead, and remembers it")
+                    actMenuBar.trigger()
+                    check(!classicBar.visible && burger.visible && root.parseOr(backend.settings(), {}).classicMenu === false, "Ctrl+M again goes back to the menu button")
                     return true
                 }
             ]

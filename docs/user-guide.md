@@ -14,6 +14,13 @@ see its shortcut.
   (Ctrl+PgDn)** or the arrow in the Details view to see what they are made of. These are
   read-only.
 - **Go up** with **Backspace**, the **Up** button, or by double-clicking **..**.
+- **Back and forward** through the folders and archives you visited with **Alt+Left** /
+  **Alt+Right**, the arrow buttons left of the path bar, or the mouse's side buttons. Each tab
+  keeps its own history.
+- **Menus** are behind the menu button at the right end of the toolbar. **Ctrl+M** (or Settings)
+  switches to a classic menu bar instead.
+- **The Wizard (Alt+Z)** walks through unpacking, creating or adding to an archive: type the
+  paths or pick them with **Browse**; it starts from the files you selected.
 - **Type a path** in the path bar and press Enter. Paths inside archives work too, for example
   `~/Downloads/photos.zip/2024`.
 - **Filter** the list with the box next to the path bar (or press **/**). Plain text matches

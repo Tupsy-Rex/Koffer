@@ -16,29 +16,61 @@ pub mod qobject {
         type QAbstractListModel;
     }
 
+    // Qt and KDE calls with no wrapper in cxx-qt-lib, bound straight to their headers
     unsafe extern "C++" {
-        include!("host.h");
-        fn koffer_run(headless: bool) -> i32;
-        fn mime_info(file_name: &str, is_dir: bool) -> String;
-        fn move_to_trash(path: &str) -> bool;
-        fn set_clipboard(text: &str, as_urls: bool);
-        fn clipboard_paths() -> String;
-        fn notify(summary: &str, body: &str, icon: &str, url: &str) -> bool;
-        fn jobview_start(title: &str, icon: &str, id: u64, handler: fn(id: u64, action: i32)) -> String;
-        fn jobview_update(path: &str, percent: u32, file: &str, time: &str);
-        fn jobview_speed(path: &str, bytes_per_second: u64);
-        fn jobview_available() -> bool;
-        fn grab_window(title: &str, path: &str) -> bool;
-        fn jobview_suspend(path: &str, suspended: bool);
-        fn jobview_finish(path: &str, error: &str);
-        fn wallet_available() -> bool;
-        fn wallet_read(key: &str) -> String;
-        fn wallet_write(key: &str, value: &str) -> bool;
-        fn set_window_blur(enabled: bool);
-        fn dnd_register(handler: fn(dir: &str)) -> String;
-        fn dnd_call_self(dir: &str) -> bool;
-        fn format_size(bytes: u64) -> String;
+        include!("cxx-qt-lib/qimage.h");
+        type QImage = cxx_qt_lib::QImage;
+        include!("cxx-qt-lib/qregion.h");
+        type QRegion = cxx_qt_lib::QRegion;
+        // the same C++ classes as cxx-qt-lib's, under names of our own so methods can be added
+        #[cxx_name = "QImage"]
+        type ImageRef;
+        #[cxx_name = "QGuiApplication"]
+        type GuiApplication;
+        #[cxx_name = "QCoreApplication"]
+        type CoreApplication;
+        include!(<QtGui/QWindow>);
+        type QWindow;
+        include!(<QtQuick/QQuickWindow>);
+        type QQuickWindow;
+        include!(<QtCore/QTranslator>);
+        type QTranslator;
+        include!(<KWindowEffects>);
+
+        /// Lets windows go translucent (the frosted setting); call before any window exists.
+        #[Self = "QQuickWindow"]
+        #[rust_name = "set_default_alpha_buffer"]
+        fn setDefaultAlphaBuffer(use_alpha: bool);
+        /// Renders the window's scene into an image; works offscreen too.
+        #[rust_name = "grab_window"]
+        fn grabWindow(self: Pin<&mut QQuickWindow>) -> QImage;
+        #[rust_name = "save_image"]
+        unsafe fn save(self: &ImageRef, file_name: &QString, format: *const c_char, quality: i32) -> bool;
+        #[Self = "GuiApplication"]
+        #[rust_name = "set_desktop_file_name"]
+        fn setDesktopFileName(name: &QString);
+        #[Self = "CoreApplication"]
+        #[rust_name = "install_translator"]
+        unsafe fn installTranslator(translator: *mut QTranslator) -> bool;
+        /// Asks the compositor (KWin) to blur what is behind the window.
+        #[namespace = "KWindowEffects"]
+        #[rust_name = "enable_blur_behind"]
+        unsafe fn enableBlurBehind(window: *mut QWindow, enable: bool, region: &QRegion);
     }
+
+    // Loads Koffer's translations (koffer_<language>.qm) when the QML engine creates it, before
+    // the main window, and installs itself for qsTr().
+    unsafe extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[base = QTranslator]
+        type Translator = super::TranslatorRust;
+
+        #[inherit]
+        fn load(self: Pin<&mut Translator>, file_name: &QString, directory: &QString, search_delimiters: &QString, suffix: &QString) -> bool;
+    }
+
+    impl cxx_qt::Initialize for Translator {}
 
     #[auto_cxx_name]
     unsafe extern "RustQt" {
@@ -69,6 +101,8 @@ pub mod qobject {
         #[qproperty(QString, jobs)]
         #[qproperty(QString, tabs)]
         #[qproperty(QString, filter)]
+        #[qproperty(bool, can_go_back)]
+        #[qproperty(bool, can_go_forward)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -85,6 +119,9 @@ pub mod qobject {
         fn error(self: Pin<&mut Backend>, message: QString);
         #[qsignal]
         fn preview_ready(self: Pin<&mut Backend>, info: QString);
+        /// thumbnails that are ready: {"row name": "file:///...png", ...}
+        #[qsignal]
+        fn thumbnails_ready(self: Pin<&mut Backend>, info: QString);
         #[qsignal]
         fn extract_plan_ready(self: Pin<&mut Backend>, info: QString);
         #[qsignal]
@@ -102,6 +139,11 @@ pub mod qobject {
         fn can_open_inside(self: &Backend, name: &QString) -> bool;
         #[qinvokable]
         fn go_up(self: Pin<&mut Backend>);
+        /// Back / Forward through the folders and archives this tab showed.
+        #[qinvokable]
+        fn go_back(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn go_forward(self: Pin<&mut Backend>);
         #[qinvokable]
         fn refresh(self: Pin<&mut Backend>);
         #[qinvokable]
@@ -139,8 +181,6 @@ pub mod qobject {
         #[qinvokable]
         fn start_repair(self: Pin<&mut Backend>, names: &QString);
         #[qinvokable]
-        fn start_benchmark(self: Pin<&mut Backend>);
-        #[qinvokable]
         fn start_info(self: Pin<&mut Backend>, names: &QString);
         #[qinvokable]
         fn start_find(self: Pin<&mut Backend>, params: &QString);
@@ -158,6 +198,8 @@ pub mod qobject {
         fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
         #[qinvokable]
         fn request_preview(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn request_thumbnails(self: Pin<&mut Backend>, names: &QString);
         #[qinvokable]
         fn plan_extract(self: Pin<&mut Backend>, names: &QString, opts: &QString);
         #[qinvokable]
@@ -203,7 +245,7 @@ pub mod qobject {
         #[qinvokable]
         fn tray_covers_focus(self: &Backend) -> bool;
         #[qinvokable]
-        fn save_window_image(self: &Backend, title: &QString, path: &QString) -> bool;
+        unsafe fn save_window_image(self: &Backend, window: *mut QQuickWindow, path: &QString) -> bool;
         #[qinvokable]
         fn tray_refresh(self: Pin<&mut Backend>);
         #[qinvokable]
@@ -217,7 +259,7 @@ pub mod qobject {
         #[qinvokable]
         fn save_settings(self: Pin<&mut Backend>, json: &QString);
         #[qinvokable]
-        fn apply_window_effects(self: &Backend);
+        unsafe fn apply_window_effects(self: &Backend, window: *mut QQuickWindow);
         #[qinvokable]
         fn update_temp(self: Pin<&mut Backend>, info: &QString);
         #[qinvokable]
@@ -226,6 +268,9 @@ pub mod qobject {
         fn trash_paths(self: Pin<&mut Backend>, paths: &QString);
         #[qinvokable]
         fn url_paths(self: &Backend, urls: &QString) -> QString;
+        /// "dir", "file" or "" (missing) for a typed path ("~" and file:// URLs allowed).
+        #[qinvokable]
+        fn path_kind(self: &Backend, path: &QString) -> QString;
         #[qinvokable]
         fn home_dir(self: &Backend) -> QString;
         #[qinvokable]
@@ -233,11 +278,7 @@ pub mod qobject {
         #[qinvokable]
         fn full_paths(self: &Backend, names: &QString) -> QString;
         #[qinvokable]
-        fn copy_files(self: Pin<&mut Backend>, names: &QString);
-        #[qinvokable]
-        fn copy_names(self: &Backend, names: &QString);
-        #[qinvokable]
-        fn paste_paths(self: &Backend) -> QString;
+        fn copy_files(self: Pin<&mut Backend>, names: &QString) -> QString;
         #[qinvokable]
         fn is_archive_name(self: &Backend, name: &QString) -> bool;
         #[qinvokable]
@@ -311,6 +352,8 @@ use crate::core::search;
 use crate::core::job::{Choice, Conflict, Ctx, Meter, OpError, Rate};
 use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
 use crate::core::util;
+use crate::host;
+use crate::thumbs;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
@@ -375,10 +418,18 @@ struct TempWatch {
 
 /// A parked tab. The active tab's state lives in `State::fs_dir` / `State::stack`; its entry
 /// here is an empty placeholder until another tab is activated.
+#[derive(Default)]
 struct Tab {
     id: u64,
     fs_dir: PathBuf,
     stack: Vec<Level>,
+    /// Back / Forward history (mouse side buttons, Alt+Left / Alt+Right): locations as `navigate`
+    /// takes them, and the one shown now
+    back: Vec<String>,
+    forward: Vec<String>,
+    shown: String,
+    /// a Back / Forward step on its way (archives open in the background): (place, going back)
+    stepping: Option<(String, bool)>,
 }
 
 /// A running job.
@@ -417,13 +468,13 @@ struct Pending {
 
 /// Jobs that read or write whole archives run one at a time (and never write the same archive
 /// concurrently); everything else is "light" and may run next to them.
-const HEAVY: [&str; 15] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "benchmark", "checksums", "compare", "verify", "undo"];
+const HEAVY: [&str; 14] = ["extract", "add", "test", "delete", "rename", "convert", "protect", "repair", "join", "comment", "checksums", "compare", "verify", "undo"];
 
 impl State {
     fn ensure_tab(&mut self) {
         if self.tabs.is_empty() {
             self.next_tab = 1;
-            self.tabs.push(Tab { id: 1, fs_dir: PathBuf::new(), stack: vec![] });
+            self.tabs.push(Tab { id: 1, ..Default::default() });
             self.active = 0;
         }
     }
@@ -517,8 +568,42 @@ pub struct State {
     temps: Vec<TempWatch>,
     settings: Value,
     preview_gen: Arc<AtomicU64>,
+    thumb_gen: Arc<AtomicU64>,
     /// bumped for every extraction preview asked for; older answers are dropped
     plan_gen: Arc<AtomicU64>,
+}
+
+/// See the `Translator` QML type in the bridge.
+#[derive(Default)]
+pub struct TranslatorRust;
+
+impl cxx_qt::Initialize for qobject::Translator {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let mut dirs: Vec<String> = std::env::var("KOFFER_TRANSLATIONS").ok().filter(|d| !d.is_empty()).into_iter().collect();
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"));
+        dirs.push(data.join("koffer/translations").to_string_lossy().into_owned());
+        if let Some(bin) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+            dirs.push(bin.join("../share/koffer/translations").to_string_lossy().into_owned());
+        }
+        dirs.push("/usr/share/koffer/translations".into());
+        for lang in host::ui_languages() {
+            // the texts are written in English
+            if lang == "en" || lang.starts_with("en_") {
+                return;
+            }
+            for dir in &dirs {
+                if self.as_mut().load(&q(format!("koffer_{lang}")), &q(dir), &q("_"), &q(".qm")) {
+                    use cxx_qt::casting::Upcast;
+                    // SAFETY: the QML engine keeps this object until the application quits
+                    unsafe {
+                        let base = <qobject::Translator as Upcast<qobject::QTranslator>>::upcast_ptr(&*self);
+                        qobject::CoreApplication::install_translator(base.cast_mut());
+                    }
+                    return;
+                }
+            }
+        }
+    }
 }
 
 pub struct BackendRust {
@@ -546,6 +631,8 @@ pub struct BackendRust {
     jobs: QString,
     tabs: QString,
     filter: QString,
+    can_go_back: bool,
+    can_go_forward: bool,
     st: State,
 }
 
@@ -581,6 +668,8 @@ impl Default for BackendRust {
             jobs: q("[]"),
             tabs: q("[]"),
             filter: QString::default(),
+            can_go_back: false,
+            can_go_forward: false,
             st: State { settings, ..Default::default() },
         }
     }
@@ -600,7 +689,7 @@ fn load_settings() -> Value {
     let defaults = json!({
         "defaultFormat": "7z", "defaultLevel": 3, "extractToSubfolder": true, "openAfterExtract": false,
         "showHidden": false, "flatView": false, "favorites": [], "destHistory": [], "confirmDelete": true,
-        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false, "recentArchives": [], "restoreSession": false, "session": [], "sessionActive": 0, "translucent": false
+        "deleteArchive": 0, "keepBroken": false, "overwrite": 0, "update": 0, "lastDir": "", "notifications": true, "trayProgress": true, "kwallet": false, "safetyChecks": true, "backupArchives": false, "recentArchives": [], "restoreSession": false, "session": [], "sessionActive": 0, "translucent": false, "classicMenu": false
     });
     if !v.is_object() {
         v = json!({});
@@ -686,7 +775,7 @@ fn trace_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("KOFFER_TRACE").is_some())
 }
 /// Jobs that get a Plasma job notification.
-const TRACKED: [&str; 10] = ["extract", "add", "test", "delete", "rename", "repair", "benchmark", "convert", "protect", "checksums"];
+const TRACKED: [&str; 9] = ["extract", "add", "test", "delete", "rename", "repair", "convert", "protect", "checksums"];
 
 /// For the job notifications' buttons, which arrive outside any Backend call.
 static TRAY_THREAD: Mutex<Option<cxx_qt::CxxQtThread<qobject::Backend>>> = Mutex::new(None);
@@ -758,7 +847,7 @@ fn type_and_icon(name: &str, is_dir: bool) -> (String, String) {
         return hit;
     }
     let started = std::time::Instant::now();
-    let info = qobject::mime_info(name, is_dir);
+    let info = host::mime_info(name, is_dir);
     MIME_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let mut parts = info.splitn(2, '\n');
     let icon = parts.next().unwrap_or("unknown").to_string();
@@ -945,7 +1034,7 @@ fn summary(dirs: usize, files: usize, bytes: u64, size_known: bool) -> String {
         parts.push(plural(files, "file", "files"));
     }
     let counts = parts.join(", ");
-    if size_known || files > 0 { format!("{counts} ({})", qobject::format_size(bytes)) } else { counts }
+    if size_known || files > 0 { format!("{counts} ({})", host::format_size(bytes)) } else { counts }
 }
 
 fn mounted_volumes() -> Vec<String> {
@@ -1165,6 +1254,7 @@ impl qobject::Backend {
         self.as_mut().set_in_archive(in_archive);
         self.as_mut().set_writable(writable);
         self.as_mut().set_location(q(&location));
+        self.as_mut().note_visit();
         self.as_mut().set_title(q(&title));
         self.as_mut().set_total_text(q(&total));
         self.as_mut().set_comment(q(&comment));
@@ -1263,7 +1353,7 @@ impl qobject::Backend {
             Box::new(move |archive, wrong| {
                 // a password saved in KWallet is tried once per archive before asking
                 if use_wallet && !Path::new(archive).starts_with(util::temp_root()) && wallet_tried.lock().map(|mut t| t.insert(archive.to_string())).unwrap_or(false) {
-                    let saved = qobject::wallet_read(archive);
+                    let saved = host::wallet_read(archive);
                     if !saved.is_empty() {
                         return Some(saved);
                     }
@@ -1388,7 +1478,7 @@ impl qobject::Backend {
             if j.started.elapsed().as_millis() < 1000 {
                 return;
             }
-            let path = qobject::jobview_start(&j.title, "package-x-generic", id, tray_button);
+            let path = host::jobview_start(&j.title, "package-x-generic", id, tray_button);
             if path.is_empty() {
                 j.tray_off = true; // no tracker running: don't ask again for this job
                 return;
@@ -1404,25 +1494,34 @@ impl qobject::Backend {
                 let left = rate.and_then(|r| r.eta_secs).unwrap_or(spent * u64::from(100 - pct) / u64::from(pct));
                 time += &format!(", about {} left", clock(left));
             }
-            qobject::jobview_update(view, pct, file, &time);
+            host::jobview_update(view, pct, file, &time);
             // Plasma shows the speed next to the progress; 0 hides it while paused or stalled
-            qobject::jobview_speed(view, rate.filter(|_| !j.paused).map_or(0, |r| r.bytes_per_sec as u64));
+            host::jobview_speed(view, rate.filter(|_| !j.paused).map_or(0, |r| r.bytes_per_sec as u64));
         }
         *TRAY_THREAD.lock().unwrap() = Some(self.qt_thread());
     }
 
     /// Whether the job the progress window would show is shown by Plasma's job notification
     /// instead (setting on, tracker running, a kind of job it tracks).
-    /// Saves the window titled `title` as a PNG (used by `koffer --screenshots`).
-    pub fn save_window_image(&self, title: &QString, path: &QString) -> bool {
-        qobject::grab_window(&title.to_string(), &path.to_string())
+    /// Saves a window as a PNG (used by `koffer --screenshots`).
+    ///
+    /// # Safety
+    /// `window` is a live window handed over by QML (or null).
+    pub unsafe fn save_window_image(&self, window: *mut qobject::QQuickWindow, path: &QString) -> bool {
+        if window.is_null() {
+            return false;
+        }
+        let image = Pin::new_unchecked(&mut *window).grab_window();
+        // ImageRef is the same C++ QImage
+        let image = &*(&image as *const cxx_qt_lib::QImage).cast::<qobject::ImageRef>();
+        image.save_image(path, c"PNG".as_ptr(), -1)
     }
 
     pub fn tray_covers_focus(&self) -> bool {
         let st = &self.rust().st;
         let enabled = st.settings["trayProgress"].as_bool().unwrap_or(true);
         let Some(j) = self.focus_id().and_then(|id| st.jobs.iter().find(|j| j.id == id)) else { return false };
-        enabled && !j.tray_off && TRACKED.contains(&j.kind.as_str()) && qobject::jobview_available()
+        enabled && !j.tray_off && TRACKED.contains(&j.kind.as_str()) && host::jobview_available()
     }
 
     /// Starts / updates the notifications of running jobs (called every second while busy, so the
@@ -1447,7 +1546,7 @@ impl qobject::Backend {
             j.pause.store(paused, Ordering::Relaxed);
             j.paused = paused;
             if let Some(view) = &j.view {
-                qobject::jobview_suspend(view, paused);
+                host::jobview_suspend(view, paused);
             }
         }
         self.as_mut().update_focus();
@@ -1466,7 +1565,7 @@ impl qobject::Backend {
         };
         if let Some(slot) = slot {
             if let (Some((archive, pw)), true) = (slot.remember, out.ok) {
-                if qobject::wallet_write(&archive, &pw) {
+                if host::wallet_write(&archive, &pw) {
                     let st = self.as_mut().st();
                     st.settings["kwallet"] = json!(true);
                     store_settings(&st.settings);
@@ -1476,7 +1575,7 @@ impl qobject::Backend {
             }
             if let Some(view) = slot.view {
                 let err = if out.ok || out.message == "cancelled" { String::new() } else { out.message.clone() };
-                qobject::jobview_finish(&view, &err);
+                host::jobview_finish(&view, &err);
             }
         }
         // apply the result to the tab the job was started from, without redrawing the shown tab
@@ -1959,7 +2058,7 @@ impl qobject::Backend {
         if names.len() == 1 {
             // one item: its name, like Dolphin
             let n = &names[0];
-            return q(if size_known { format!("{n} ({})", qobject::format_size(b)) } else { n.clone() });
+            return q(if size_known { format!("{n} ({})", host::format_size(b)) } else { n.clone() });
         }
         let counts = summary(d, f, b, size_known);
         q(match counts.split_once(" (") {
@@ -2397,13 +2496,6 @@ impl qobject::Backend {
         });
     }
 
-    pub fn start_benchmark(self: Pin<&mut Self>) {
-        self.spawn_job("benchmark", "Benchmark".into(), "Running the 7-Zip benchmark".into(), move |ctx| match ops::benchmark(ctx) {
-            Ok(text) => Outcome { ok: true, data: json!({"text": text}).to_string(), ..Default::default() },
-            Err(e) => fail(e),
-        });
-    }
-
     pub fn start_info(mut self: Pin<&mut Self>, names: &QString) {
         let names = names_of(names);
         let arc_info = |a: &Opened, real: String| {
@@ -2573,7 +2665,7 @@ impl qobject::Backend {
     pub fn drag_data(self: Pin<&mut Self>, names: &QString) -> QString {
         let names = names_of(names);
         if let Some(lv) = self.top() {
-            let service = qobject::dnd_register(dnd_dropped);
+            let service = host::dnd_register(dnd_dropped);
             if service.is_empty() {
                 return q("{}");
             }
@@ -2593,7 +2685,7 @@ impl qobject::Backend {
             if inner.len() != names.len() || inner.iter().any(|(p, _)| *p != ap) {
                 return q("{}");
             }
-            let service = qobject::dnd_register(dnd_dropped);
+            let service = host::dnd_register(dnd_dropped);
             if service.is_empty() {
                 return q("{}");
             }
@@ -2663,7 +2755,7 @@ impl qobject::Backend {
     /// Self-test: drops the drag that `drag_data` prepared on `dir`, through a real D-Bus call to
     /// ourselves, the same call Dolphin makes.
     pub fn dnd_self_test(self: Pin<&mut Self>, dir: &QString) -> bool {
-        qobject::dnd_call_self(&dir.to_string())
+        host::dnd_call_self(&dir.to_string())
     }
 
     /// Extracts the dragged archive entries into `dir` as a normal background job.
@@ -2695,16 +2787,16 @@ impl qobject::Backend {
     }
 
     /// File URLs for the clipboard; entries inside an archive are extracted to a temp folder first.
-    fn clipboard_urls(self: Pin<&mut Self>, names: &QString) -> Vec<String> {
+    fn clipboard_files(self: Pin<&mut Self>, names: &QString) -> Vec<PathBuf> {
         let names = names_of(names);
         if let Some(lv) = self.top() {
             let mut arc = lv.arc.clone();
             let paths: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
             let ctx = Ctx::silent(Choice::Yes);
             let Ok(dir) = ops::extract_temp(&ctx, &mut arc, &paths) else { return Vec::new() };
-            return paths.iter().map(|p| file_url(&dir.join(p))).collect();
+            return paths.iter().map(|p| dir.join(p)).collect();
         }
-        names.iter().map(|n| file_url(&self.resolve_fs(n))).collect()
+        names.iter().map(|n| self.resolve_fs(n)).collect()
     }
 
     pub fn read_view(&self, path: &QString, mode: &QString) -> QString {
@@ -2976,6 +3068,42 @@ impl qobject::Backend {
         });
     }
 
+    /// Finds or makes thumbnails for the rows `names` in the background (newest request wins) and
+    /// sends them in groups with `thumbnails_ready`.
+    pub fn request_thumbnails(self: Pin<&mut Self>, names: &QString) {
+        let gen = self.rust().st.thumb_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let names = names_of(names);
+        let source = if let Some(lv) = self.top() {
+            let files = names
+                .iter()
+                .take(5000)
+                .filter_map(|n| {
+                    let p = self.arc_path_of(n);
+                    let e = lv.arc.index.get(&p).filter(|e| !e.is_dir)?;
+                    Some((n.clone(), p, e.size, e.encrypted))
+                })
+                .collect();
+            let mut arc = lv.arc.clone();
+            arc.props = Default::default();
+            thumbs::Source::Archive(Box::new(arc), files)
+        } else {
+            thumbs::Source::Disk(names.iter().take(5000).map(|n| (n.clone(), self.resolve_fs(n))).filter(|(_, p)| p.is_file()).collect())
+        };
+        let gen_now = self.rust().st.thumb_gen.clone();
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let stale = || gen_now.load(Ordering::SeqCst) != gen;
+            thumbs::run(source, &stale, &mut |items| {
+                if stale() {
+                    return;
+                }
+                let map: serde_json::Map<String, Value> = items.into_iter().map(|(n, u)| (n, Value::String(u))).collect();
+                let info = Value::Object(map).to_string();
+                let _ = thread.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().thumbnails_ready(q(info)));
+            });
+        });
+    }
+
     /// Works out in the background what extracting `names` with the Extract dialog's options would
     /// do at the destination, and answers with `extract_plan_ready` (an `ops::ExtractPlan`, or
     /// {"unavailable": reason}). Inside an archive it uses the listing already loaded; in a folder,
@@ -3060,12 +3188,67 @@ impl qobject::Backend {
     }
 
     /// Opens a new tab showing the current location.
+    /// Records a change of location in the active tab's Back / Forward history.
+    fn note_visit(mut self: Pin<&mut Self>) {
+        {
+            let st = self.as_mut().st();
+            st.ensure_tab();
+            let here = tab_location(&st.fs_dir, &st.stack);
+            let tab = &mut st.tabs[st.active];
+            if !here.is_empty() && here != tab.shown {
+                let before = std::mem::replace(&mut tab.shown, here.clone());
+                match tab.stepping.take() {
+                    // arrived through Back / Forward: the place left goes on the other side
+                    Some((target, going_back)) if target == here => {
+                        if going_back { tab.forward.push(before) } else { tab.back.push(before) }
+                    }
+                    _ if !before.is_empty() => {
+                        tab.back.push(before);
+                        tab.forward.clear();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.publish_history();
+    }
+
+    fn publish_history(mut self: Pin<&mut Self>) {
+        let (back, forward) = {
+            let st = &self.rust().st;
+            st.tabs.get(st.active).map_or((false, false), |t| (!t.back.is_empty(), !t.forward.is_empty()))
+        };
+        self.as_mut().set_can_go_back(back);
+        self.as_mut().set_can_go_forward(forward);
+    }
+
+    pub fn go_back(self: Pin<&mut Self>) {
+        self.step_history(true);
+    }
+
+    pub fn go_forward(self: Pin<&mut Self>) {
+        self.step_history(false);
+    }
+
+    fn step_history(mut self: Pin<&mut Self>, back: bool) {
+        let target = {
+            let st = self.as_mut().st();
+            st.ensure_tab();
+            let tab = &mut st.tabs[st.active];
+            let Some(target) = (if back { tab.back.pop() } else { tab.forward.pop() }) else { return };
+            tab.stepping = Some((target.clone(), back));
+            target
+        };
+        self.as_mut().publish_history();
+        self.as_mut().navigate(&q(target));
+    }
+
     pub fn new_tab(mut self: Pin<&mut Self>) {
         {
             let st = self.as_mut().st();
             st.store_active();
             let current = &st.tabs[st.active];
-            let copy = Tab { id: st.next_tab + 1, fs_dir: current.fs_dir.clone(), stack: current.stack.clone() };
+            let copy = Tab { id: st.next_tab + 1, fs_dir: current.fs_dir.clone(), stack: current.stack.clone(), ..Default::default() };
             st.next_tab += 1;
             let at = st.active + 1;
             st.tabs.insert(at, copy);
@@ -3141,7 +3324,7 @@ impl qobject::Backend {
             j.pause.store(paused, Ordering::Relaxed);
             j.paused = paused;
             if let Some(view) = &j.view {
-                qobject::jobview_suspend(view, paused);
+                host::jobview_suspend(view, paused);
             }
         }
         self.as_mut().update_focus();
@@ -3219,12 +3402,19 @@ impl qobject::Backend {
         self.as_mut().set_show_hidden(h);
         self.as_mut().set_flat_view(f);
         self.as_mut().set_translucent(t);
-        qobject::set_window_blur(t);
         self.rebuild();
     }
 
-    pub fn apply_window_effects(&self) {
-        qobject::set_window_blur(self.translucent);
+    /// Blur behind the main window while the frosted setting is on (QML calls this when the
+    /// window shows and when the setting changes).
+    ///
+    /// # Safety
+    /// `window` is a live window handed over by QML (or null).
+    pub unsafe fn apply_window_effects(&self, window: *mut qobject::QQuickWindow) {
+        if !window.is_null() {
+            // QQuickWindow derives from QWindow alone, so the pointers are the same
+            qobject::enable_blur_behind(window.cast::<qobject::QWindow>(), self.translucent, &cxx_qt_lib::QRegion::default());
+        }
     }
 
     pub fn match_mask(&self, mask: &QString) -> QString {
@@ -3263,6 +3453,18 @@ impl qobject::Backend {
         q(serde_json::to_string(&v).unwrap_or_default())
     }
 
+    pub fn path_kind(&self, path: &QString) -> QString {
+        let p = path.to_string();
+        if p.trim().is_empty() {
+            return QString::default();
+        }
+        match std::fs::metadata(expand(&p)) {
+            Ok(m) if m.is_dir() => q("dir"),
+            Ok(_) => q("file"),
+            Err(_) => QString::default(),
+        }
+    }
+
     pub fn full_paths(&self, names: &QString) -> QString {
         let v: Vec<String> = names_of(names)
             .iter()
@@ -3274,22 +3476,17 @@ impl qobject::Backend {
         q(v.join("\n"))
     }
 
-    pub fn copy_files(mut self: Pin<&mut Self>, names: &QString) {
+    /// Puts the selection on the clipboard as files, for Dolphin and the desktop to paste (entries
+    /// of an archive are extracted to a temporary folder first). Returns the paths, as a JSON list.
+    pub fn copy_files(mut self: Pin<&mut Self>, names: &QString) -> QString {
         if self.as_mut().refuse_tree_inner(&names_of(names)) {
-            return;
+            return q("[]");
         }
-        let urls = self.clipboard_urls(names);
-        if !urls.is_empty() {
-            qobject::set_clipboard(&urls.join("\n"), true);
+        let files = self.as_mut().clipboard_files(names);
+        if !files.is_empty() && !host::set_clipboard_files(&files) {
+            self.as_mut().error(q("Cannot reach the clipboard"));
         }
-    }
-
-    pub fn copy_names(&self, names: &QString) {
-        qobject::set_clipboard(&self.full_paths(names).to_string(), false);
-    }
-
-    pub fn paste_paths(&self) -> QString {
-        let v: Vec<String> = qobject::clipboard_paths().lines().map(String::from).collect();
+        let v: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
     }
 
@@ -3378,7 +3575,7 @@ impl qobject::Backend {
     }
 
     pub fn wallet_ok(&self) -> bool {
-        qobject::wallet_available()
+        host::wallet_available()
     }
 
     pub fn can_open_inside(&self, name: &QString) -> bool {
@@ -3396,7 +3593,7 @@ impl qobject::Backend {
         }
         let p = path.to_string();
         let url = if p.is_empty() { String::new() } else { file_url(Path::new(&p)) };
-        qobject::notify(&summary.to_string(), &body.to_string(), &icon.to_string(), &url)
+        host::notify(&summary.to_string(), &body.to_string(), &icon.to_string(), &url)
     }
 }
 

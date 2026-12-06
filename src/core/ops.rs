@@ -1754,13 +1754,6 @@ pub fn repair(ctx: &Ctx, path: &Path) -> OpResult<String> {
     Ok(r.text)
 }
 
-/// Runs the 7-Zip benchmark, returning its report.
-pub fn benchmark(ctx: &Ctx) -> OpResult<String> {
-    let exe = seven()?;
-    let r = sevenzip::run(ctx, exe, &["b".to_string(), "-bso1".into()], None)?;
-    Ok(r.text)
-}
-
 /// Archive-internal search used by Find: names matching `masks` under `dir`.
 pub fn find_in_index(index: &Index, dir: &str, masks: &[String], recurse: bool) -> Vec<String> {
     index

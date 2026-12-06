@@ -46,7 +46,7 @@ DialogWindow {
                 text: dlg.summary
                 wrapMode: Text.Wrap
                 background: null
-                font.family: dlg.summary.indexOf("\t") >= 0 || dlg.title === "Benchmark" ? "monospace" : Qt.application.font.family
+                font.family: dlg.summary.indexOf("\t") >= 0 ? "monospace" : Qt.application.font.family
             }
         }
     }
