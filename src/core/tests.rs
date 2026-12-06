@@ -376,3 +376,93 @@ fn failed_temporary_extraction_leaves_nothing_behind() {
     assert_eq!(views(), before, "the half-made temporary folder was removed");
 }
 
+
+/// The extraction preview must predict what extraction really does: for every combination of
+/// update and overwrite mode, the files it says are new / renamed appear, the ones it says are
+/// replaced change, and nothing else is touched.
+#[test]
+fn extract_plan_matches_real_extraction() {
+    use ops::PlanAction;
+    use std::collections::BTreeMap;
+    use std::time::{Duration, SystemTime};
+    let d = util::new_temp_dir("plan");
+    let src = d.join("src");
+    for (p, text) in [("docs/a.txt", "A"), ("docs/b.txt", "B"), ("docs/sub/c.txt", "C"), ("top.txt", "T"), ("block/inner.txt", "I"), ("clash.txt", "X")] {
+        fs::create_dir_all(src.join(p).parent().unwrap()).unwrap();
+        fs::write(src.join(p), text).unwrap();
+    }
+    let arc = add(&d, "plan.tar", "tar", &["docs", "top.txt", "block", "clash.txt"], "", "");
+    let ctx = Ctx::silent(Choice::Yes); // "ask" answers Yes, so asked files get replaced
+    let set_time = |p: &Path, t: SystemTime| fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+    let fresh_dest = |name: &str| -> PathBuf {
+        let dest = d.join(name);
+        fs::create_dir_all(dest.join("docs")).unwrap();
+        fs::write(dest.join("docs/a.txt"), "old").unwrap(); // older than the archive's copy
+        set_time(&dest.join("docs/a.txt"), SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800));
+        fs::write(dest.join("docs/b.txt"), "newer").unwrap(); // newer than the archive's copy
+        set_time(&dest.join("docs/b.txt"), SystemTime::now() + Duration::from_secs(86_400 * 365));
+        fs::write(dest.join("block"), "a file where the archive has a folder").unwrap();
+        fs::create_dir_all(dest.join("clash.txt")).unwrap(); // a folder where the archive has a file
+        dest
+    };
+    fn snapshot(root: &Path) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for (rel, path, _) in super::hashing::collect_files(root, &[String::new()]) {
+            out.insert(rel.trim_start_matches('/').to_string(), fs::read_to_string(path).unwrap_or_default());
+        }
+        out
+    }
+    let mut case = 0;
+    for update in 0..3u8 {
+        for overwrite in 0..4u8 {
+            case += 1;
+            let dest = fresh_dest(&format!("dest{case}"));
+            let o = ExtractOpts { dest: dest.to_string_lossy().into(), update, overwrite, paths: 0, keep_broken: false, safety: false };
+            let mut arc_o = ops::open(&ctx, &arc).unwrap();
+            let plan = ops::plan_extract(&arc_o.index, &[], "", &o);
+            let before = snapshot(&dest);
+            ops::extract(&ctx, &mut arc_o, &[], "", &o).unwrap();
+            let after = snapshot(&dest);
+            let created: Vec<&String> = after.keys().filter(|k| !before.contains_key(*k)).collect();
+            let changed: Vec<&String> = before.keys().filter(|k| after.get(*k) != before.get(*k)).collect();
+            let what = format!("update {update}, overwrite {overwrite}: {plan:?}\ncreated {created:?}\nchanged {changed:?}");
+            assert_eq!(created.len(), plan.new + plan.rename, "{what}");
+            assert_eq!(changed.len(), plan.replace + plan.ask, "{what}");
+            assert_eq!(plan.new + plan.replace + plan.ask + plan.rename + plan.skip + plan.problem, 6, "{what}");
+            // the file in the way of the "block" folder is always a problem; a folder in the way
+            // of clash.txt is one too, unless it is renamed
+            assert!(plan.rows.iter().any(|r| r.path == "block/inner.txt" && r.action == PlanAction::Problem), "{what}");
+            // (with "update", the just-made folder counts as newer, so the file is skipped instead)
+            let clash = plan.rows.iter().find(|r| r.path == "clash.txt").unwrap().action;
+            let want = if update >= 1 { PlanAction::Skip } else if overwrite == 3 { PlanAction::Rename } else { PlanAction::Problem };
+            assert_eq!(clash, want, "{what}");
+            // "update" leaves the newer local b.txt alone
+            if update >= 1 {
+                assert_eq!(after["docs/b.txt"], "newer", "{what}");
+                assert_eq!(plan.rows.iter().find(|r| r.path == "docs/b.txt").unwrap().action, PlanAction::Skip, "{what}");
+            }
+            // only existing folders get files merged in: docs
+            if update < 2 && overwrite != 2 {
+                assert_eq!(plan.merged_folders, 1, "{what}");
+            }
+        }
+    }
+    // a sub folder, relative to the current folder: lands without the "docs/" prefix
+    let dest = fresh_dest("rel");
+    fs::write(dest.join("a.txt"), "here").unwrap();
+    let o = ExtractOpts { dest: dest.to_string_lossy().into(), update: 0, overwrite: 0, paths: 0, keep_broken: false, safety: false };
+    let arc_o = ops::open(&ctx, &arc).unwrap();
+    let plan = ops::plan_extract(&arc_o.index, &["docs/a.txt".into(), "docs/sub".into()], "docs", &o);
+    assert_eq!((plan.ask, plan.new), (1, 1), "{plan:?}");
+    assert_eq!(plan.rows[0].path, "a.txt");
+    assert_eq!(plan.rows[0].old_size, Some(4));
+    // no paths: two files named a.txt meet at the destination
+    fs::create_dir_all(src.join("other")).unwrap();
+    fs::write(src.join("other/a.txt"), "other").unwrap();
+    let arc2 = add(&d, "dupe.tar", "tar", &["docs", "other"], "", "");
+    let empty = d.join("empty");
+    let o = ExtractOpts { dest: empty.to_string_lossy().into(), update: 0, overwrite: 1, paths: 2, keep_broken: false, safety: false };
+    let plan = ops::plan_extract(&ops::open(&ctx, &arc2).unwrap().index, &[], "", &o);
+    assert_eq!((plan.new, plan.replace), (3, 1), "{plan:?}");
+    assert!(plan.rows.iter().any(|r| r.path == "a.txt" && r.reason.contains("another file")), "{plan:?}");
+}

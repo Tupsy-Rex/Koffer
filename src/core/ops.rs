@@ -470,6 +470,175 @@ pub fn extract(ctx: &Ctx, arc: &mut Opened, sel: &[String], base: &str, o: &Extr
     }
 }
 
+/// What extracting would do to one file at the destination (see `plan_extract`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanAction {
+    /// a folder or file in the way that extraction cannot replace
+    Problem,
+    /// "Ask before overwrite": the Replace dialog will come up for it
+    Ask,
+    Replace,
+    Rename,
+    Skip,
+    New,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanRow {
+    /// where it would land, relative to the destination
+    pub path: String,
+    pub action: PlanAction,
+    pub reason: String,
+    #[serde(rename = "newSize")]
+    pub new_size: u64,
+    #[serde(rename = "newTime")]
+    pub new_time: Option<i64>,
+    #[serde(rename = "oldSize")]
+    pub old_size: Option<u64>,
+    #[serde(rename = "oldTime")]
+    pub old_time: Option<i64>,
+}
+
+/// Preview of an extraction: counts per action, and the files that are not simply new.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ExtractPlan {
+    pub new: usize,
+    pub replace: usize,
+    pub ask: usize,
+    pub rename: usize,
+    pub skip: usize,
+    pub problem: usize,
+    /// existing folders that would get files (merged rather than created)
+    #[serde(rename = "mergedFolders")]
+    pub merged_folders: usize,
+    pub rows: Vec<PlanRow>,
+    /// more rows than `PLAN_ROWS` were left out of `rows` (the counts are complete)
+    pub truncated: bool,
+}
+
+const PLAN_ROWS: usize = 5000;
+
+/// Works out, without writing anything, what `extract` with these options would do to each file at
+/// the destination. Mirrors `merge_dir` / `merge_file`: where a file lands (path mode, current
+/// folder), "update" and "fresh existing only", the overwrite mode, and folders or files in the way.
+pub fn plan_extract(index: &Index, sel: &[String], base: &str, o: &ExtractOpts) -> ExtractPlan {
+    let dest = Path::new(&o.dest);
+    let mut plan = ExtractPlan::default();
+    if o.dest.trim().is_empty() || dest.is_relative() {
+        return plan;
+    }
+    let base = normalize(base);
+    let strip = o.paths == 0 && !sel.is_empty() && !base.is_empty();
+    // what is at a relative path below dest: None = nothing, Some(true) = folder, Some(false) = file
+    let mut seen: std::collections::HashMap<String, Option<bool>> = std::collections::HashMap::new();
+    let mut probe = |rel: &str| -> Option<bool> {
+        *seen.entry(rel.to_string()).or_insert_with(|| std::fs::symlink_metadata(dest.join(rel)).ok().map(|m| m.is_dir()))
+    };
+    let mut planned = std::collections::HashSet::new();
+    let mut merged = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for e in index.under(sel).filter(|e| !e.is_dir) {
+        let rel = match o.paths {
+            2 => e.path.rsplit('/').next().unwrap_or(&e.path).to_string(),
+            _ if strip => match e.path.strip_prefix(&base).and_then(|r| r.strip_prefix('/')) {
+                Some(r) => r.to_string(),
+                None => continue, // outside the current folder: not extracted in this mode
+            },
+            _ => e.path.clone(),
+        };
+        if rel.is_empty() {
+            continue;
+        }
+        let row = |action, reason: &str, old: Option<&std::fs::Metadata>| PlanRow {
+            path: rel.clone(),
+            action,
+            reason: reason.to_string(),
+            new_size: e.size,
+            new_time: e.mtime,
+            old_size: old.map(|m| m.len()),
+            old_time: old.and_then(util::mtime_of),
+        };
+        // the folders it goes into: an existing file in the way blocks it, a missing one makes it new
+        let mut parent_missing = false;
+        let mut blocked = None;
+        let mut last_existing = None;
+        for (i, _) in rel.match_indices('/') {
+            match probe(&rel[..i]) {
+                Some(true) => last_existing = Some(rel[..i].to_string()),
+                Some(false) => {
+                    blocked = Some(rel[..i].to_string());
+                    break;
+                }
+                None => {
+                    parent_missing = true;
+                    break;
+                }
+            }
+        }
+        // without paths, two files with the same name meet at the destination (the second one
+        // conflicts with the first); with paths the archive holds each path once
+        let dup = o.paths == 2 && planned.contains(&rel);
+        let r = if let Some(b) = blocked {
+            row(PlanAction::Problem, &format!("the file {b} is in the way of a folder"), None)
+        } else if parent_missing || (!dup && probe(&rel).is_none()) {
+            if o.update == 2 {
+                row(PlanAction::Skip, "not at the destination (fresh existing only)", None)
+            } else {
+                row(PlanAction::New, "", None)
+            }
+        } else {
+            let md = std::fs::symlink_metadata(dest.join(&rel)).ok();
+            let twice = dup && md.is_none();
+            let is_dir = md.as_ref().is_some_and(|m| m.is_dir());
+            // same order as merge_file: the date check comes first, even against a folder
+            if o.update >= 1 && !twice && e.mtime.is_some_and(|t| md.as_ref().and_then(util::mtime_of).is_some_and(|old| t <= old)) {
+                row(PlanAction::Skip, if is_dir { "not newer than the folder with this name" } else { "not newer than the existing file" }, md.as_ref())
+            } else if is_dir {
+                if o.overwrite == 3 {
+                    row(PlanAction::Rename, "a folder with this name exists", None)
+                } else {
+                    row(PlanAction::Problem, "a folder with this name exists", None)
+                }
+            } else {
+                let why = if twice { "another file in the archive lands here too" } else { "already exists" };
+                match o.overwrite {
+                    1 => row(PlanAction::Replace, why, md.as_ref()),
+                    2 => row(PlanAction::Skip, why, md.as_ref()),
+                    3 => row(PlanAction::Rename, why, md.as_ref()),
+                    _ => row(PlanAction::Ask, why, md.as_ref()),
+                }
+            }
+        };
+        if matches!(r.action, PlanAction::New | PlanAction::Replace | PlanAction::Ask | PlanAction::Rename) {
+            if let Some(f) = last_existing {
+                merged.insert(f);
+            }
+        }
+        if r.action != PlanAction::Skip && r.action != PlanAction::Problem {
+            planned.insert(rel.clone());
+        }
+        match r.action {
+            PlanAction::New => plan.new += 1,
+            PlanAction::Replace => plan.replace += 1,
+            PlanAction::Ask => plan.ask += 1,
+            PlanAction::Rename => plan.rename += 1,
+            PlanAction::Skip => plan.skip += 1,
+            PlanAction::Problem => plan.problem += 1,
+        }
+        if r.action != PlanAction::New {
+            rows.push(r);
+        }
+    }
+    // a folder counts once even when files land in its subfolders too
+    plan.merged_folders = merged.iter().filter(|f| !merged.iter().any(|g| g != *f && is_under(f, g))).count();
+    rows.sort_by(|a, b| a.action.cmp(&b.action).then_with(|| a.path.cmp(&b.path)));
+    plan.truncated = rows.len() > PLAN_ROWS;
+    rows.truncate(PLAN_ROWS);
+    plan.rows = rows;
+    plan
+}
+
 const PROGRAM_EXTS: &[&str] = &[
     ".sh", ".bash", ".run", ".appimage", ".bin", ".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".jar", ".py", ".pl",
 ];

@@ -11,6 +11,53 @@ DialogWindow {
     property var d: ({})
     property var browse: ({ path: "", dirs: [] })
     signal startRequested(var names, var opts)
+    // what extracting would do at the destination (ops::ExtractPlan), or null while working it out
+    property var plan: null
+    // changes whenever an option that affects the plan changes
+    readonly property string planKey: visible ? JSON.stringify(options()) : ""
+    onPlanKeyChanged: if (visible) planTimer.restart()
+
+    Timer {
+        id: planTimer
+        interval: 250
+        onTriggered: dlg.backendRef.planExtract(JSON.stringify(dlg.names), JSON.stringify(dlg.options()))
+    }
+    Connections {
+        target: dlg.backendRef
+        function onExtractPlanReady(info) { dlg.plan = JSON.parse(info) }
+    }
+
+    function plural(n, one, many) { return n + " " + (n === 1 ? one : many) }
+    // "3 new, 2 will ask before replacing, 1 skipped" for the line under the options
+    function planText(p) {
+        if (!p || p.unavailable !== undefined) return ""
+        var total = p.new + p.replace + p.ask + p.rename + p.skip + p.problem
+        if (total === 0) return qsTr("Nothing to extract")
+        if (p.new === total) return p.mergedFolders > 0
+            ? qsTr("All %1 are new; merged into %2").arg(plural(total, "file", "files")).arg(plural(p.mergedFolders, "existing folder", "existing folders"))
+            : qsTr("All %1 are new at the destination").arg(plural(total, "file", "files"))
+        var parts = []
+        if (p.new) parts.push(qsTr("%1 new").arg(p.new))
+        if (p.ask) parts.push(qsTr("%1 already there (you will be asked)").arg(p.ask))
+        if (p.replace) parts.push(qsTr("%1 replaced").arg(p.replace))
+        if (p.rename) parts.push(qsTr("%1 renamed").arg(p.rename))
+        if (p.skip) parts.push(qsTr("%1 skipped").arg(p.skip))
+        if (p.problem) parts.push(plural(p.problem, qsTr("cannot be written"), qsTr("cannot be written")))
+        return parts.join(", ")
+    }
+    function actionText(a) {
+        return a === "problem" ? qsTr("Cannot write") : a === "ask" ? qsTr("Will ask") : a === "replace" ? qsTr("Replace")
+            : a === "rename" ? qsTr("Rename") : a === "skip" ? qsTr("Skip") : qsTr("New")
+    }
+    function actionIcon(a) {
+        return a === "problem" ? "dialog-error" : a === "ask" ? "dialog-question" : a === "replace" ? "document-save"
+            : a === "rename" ? "edit-rename" : a === "skip" ? "media-skip-forward" : "document-new"
+    }
+    function sizeTime(size, time) {
+        if (size === null || size === undefined) return ""
+        var s = Qt.locale().formattedDataSize(size)
+        return time ? s + ", " + new Date(time * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : s
+    }
 
     title: qsTr("Extraction path and options")
     width: 720
@@ -29,8 +76,10 @@ DialogWindow {
         paths.currentIndex = 0
         delArchive.currentIndex = defaults.deleteArchive || 0
         tabs.currentIndex = 0
+        plan = null
         loadDirs(defaults.dest || "")
         open()
+        planTimer.restart()
         dest.forceActiveFocus()
     }
     function loadDirs(p) { browse = JSON.parse(backendRef.listDirs(p)) }
@@ -194,6 +243,29 @@ DialogWindow {
         }
     }
 
+    // collision preview: what happens at the destination, before anything is written
+    RowLayout {
+        Layout.fillWidth: true
+        visible: dlg.planText(dlg.plan) !== ""
+        spacing: 6
+        Kirigami.Icon {
+            implicitWidth: 16
+            implicitHeight: 16
+            source: !dlg.plan ? "" : dlg.plan.problem > 0 ? "dialog-error" : (dlg.plan.ask + dlg.plan.replace + dlg.plan.rename) > 0 ? "dialog-warning" : "dialog-ok"
+        }
+        Label {
+            objectName: "planSummary"
+            Layout.fillWidth: true
+            text: dlg.planText(dlg.plan)
+            elide: Text.ElideRight
+        }
+        Button {
+            text: qsTr("Details...")
+            visible: !!dlg.plan && !!dlg.plan.rows && dlg.plan.rows.length > 0
+            onClicked: planWindow.open()
+        }
+    }
+
     buttons: [
         Button {
             text: qsTr("OK")
@@ -209,4 +281,67 @@ DialogWindow {
     ]
 
     TextPrompt { id: newFolder; transientParent: dlg }
+
+    // the files that are not simply new, with what happens to each
+    Window {
+        id: planWindow
+        title: qsTr("Files at the destination")
+        transientParent: dlg
+        flags: Qt.Dialog
+        width: 640
+        height: 380
+        color: planSys.window
+        SystemPalette { id: planSys; colorGroup: SystemPalette.Active }
+        function open() { visible = true; raise(); requestActivate() }
+        Shortcut { sequences: [StandardKey.Cancel]; enabled: planWindow.active; onActivated: planWindow.close() }
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: dlg.planText(dlg.plan) + (dlg.plan && dlg.plan.truncated ? qsTr(" (only the first %1 are listed)").arg(dlg.plan.rows.length) : "")
+            }
+            Frame {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                padding: 1
+                ListView {
+                    id: planList
+                    anchors.fill: parent
+                    clip: true
+                    model: dlg.plan && dlg.plan.rows ? dlg.plan.rows : []
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: ItemDelegate {
+                        required property var modelData
+                        width: planList.width
+                        contentItem: RowLayout {
+                            spacing: 8
+                            Kirigami.Icon { implicitWidth: 16; implicitHeight: 16; source: dlg.actionIcon(modelData.action) }
+                            Label { text: dlg.actionText(modelData.action); Layout.preferredWidth: 90 }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Label { text: modelData.path; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                                Label {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    opacity: 0.7
+                                    font: Kirigami.Theme.smallFont
+                                    text: modelData.reason + (modelData.oldSize !== null && modelData.oldSize !== undefined
+                                        ? "  ·  " + qsTr("there: %1  ·  in archive: %2").arg(dlg.sizeTime(modelData.oldSize, modelData.oldTime)).arg(dlg.sizeTime(modelData.newSize, modelData.newTime))
+                                        : "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Close"); onClicked: planWindow.close() }
+            }
+        }
+    }
 }

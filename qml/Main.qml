@@ -1452,6 +1452,20 @@ ApplicationWindow {
                     progressWin.open()
                     check(progressWin.visible, "Progress window opens")
                     closeAll()
+                    var ed = root.parseOr(backend.extractDefaults('["readme.txt"]'), {})
+                    ed.dest = dir + "/docs"
+                    ed.overwrite = 0
+                    ed.update = 0
+                    extractDialog.openFor(["readme.txt"], ed)
+                    return true
+                },
+                function () {
+                    var p = extractDialog.plan
+                    if (!p) return false
+                    check(p.ask === 1 && p.new === 0 && p.rows.length === 1 && p.rows[0].path === "readme.txt" && p.rows[0].action === "ask",
+                          "Extract dialog previews that readme.txt already exists at the destination: " + JSON.stringify(p))
+                    check(extractDialog.planText(p) === "1 already there (you will be asked)", "the collision summary reads: " + extractDialog.planText(p))
+                    closeAll()
                     resetJob()
                     backend.startInfo("[]")
                     return true

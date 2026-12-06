@@ -86,6 +86,8 @@ pub mod qobject {
         #[qsignal]
         fn preview_ready(self: Pin<&mut Backend>, info: QString);
         #[qsignal]
+        fn extract_plan_ready(self: Pin<&mut Backend>, info: QString);
+        #[qsignal]
         fn confirm_needed(self: Pin<&mut Backend>, info: QString);
 
         #[qinvokable]
@@ -154,6 +156,8 @@ pub mod qobject {
         fn read_view(self: &Backend, path: &QString, mode: &QString) -> QString;
         #[qinvokable]
         fn request_preview(self: Pin<&mut Backend>, name: &QString);
+        #[qinvokable]
+        fn plan_extract(self: Pin<&mut Backend>, names: &QString, opts: &QString);
         #[qinvokable]
         fn start_checksums(self: Pin<&mut Backend>, names: &QString);
         #[qinvokable]
@@ -508,6 +512,8 @@ pub struct State {
     settings: Value,
     preview_gen: Arc<AtomicU64>,
     preview_dir: Option<PathBuf>,
+    /// bumped for every extraction preview asked for; older answers are dropped
+    plan_gen: Arc<AtomicU64>,
 }
 
 pub struct BackendRust {
@@ -2894,6 +2900,43 @@ impl qobject::Backend {
             if gen_now.load(Ordering::SeqCst) == gen {
                 let info = base.to_string();
                 let _ = thread.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().preview_ready(q(info)));
+            }
+        });
+    }
+
+    /// Works out in the background what extracting `names` with the Extract dialog's options would
+    /// do at the destination, and answers with `extract_plan_ready` (an `ops::ExtractPlan`, or
+    /// {"unavailable": reason}). Inside an archive it uses the listing already loaded; in a folder,
+    /// it reads the listing of the one selected archive.
+    pub fn plan_extract(self: Pin<&mut Self>, names: &QString, opts: &QString) {
+        let gen = self.rust().st.plan_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let names = names_of(names);
+        let raw: Value = serde_json::from_str(&opts.to_string()).unwrap_or(json!({}));
+        let Ok(o) = serde_json::from_value::<ExtractOpts>(raw.clone()) else { return };
+        let unavailable = |why: &str| json!({"unavailable": why}).to_string();
+        let source = if let Some(lv) = self.top() {
+            let sel: Vec<String> = names.iter().map(|n| self.arc_path_of(n)).collect();
+            Ok((lv.arc.index.clone(), lv.dir.clone(), sel))
+        } else {
+            let archives: Vec<PathBuf> = names.iter().map(|n| self.resolve_fs(n)).filter(|p| p.is_file()).collect();
+            match archives.as_slice() {
+                [one] if !raw["subfolders"].as_bool().unwrap_or(false) => Err(Some(one.clone())),
+                _ => Err(None),
+            }
+        };
+        let gen_now = self.rust().st.plan_gen.clone();
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let info = match source {
+                Ok((index, base, sel)) => serde_json::to_string(&ops::plan_extract(&index, &sel, &base, &o)).unwrap_or_default(),
+                Err(Some(archive)) => match ops::open(&Ctx::silent(Choice::No), &archive) {
+                    Ok(arc) => serde_json::to_string(&ops::plan_extract(&arc.index, &[], "", &o)).unwrap_or_default(),
+                    Err(_) => unavailable("the archive's contents cannot be listed (a password may be needed)"),
+                },
+                Err(None) => unavailable("several archives"),
+            };
+            if gen_now.load(Ordering::SeqCst) == gen {
+                let _ = thread.queue(move |mut b: Pin<&mut qobject::Backend>| b.as_mut().extract_plan_ready(q(info)));
             }
         });
     }

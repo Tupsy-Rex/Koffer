@@ -47,6 +47,9 @@ written in Rust with Qt Quick.
 - Extract dialog with update and overwrite modes, "Confirm file replace", Smart Extract Here,
   free-space check and safety checks against decompression bombs, path escapes and disguised
   launchers.
+- The Extract dialog previews what would happen at the destination before anything is
+  written: how many files are new, replaced, skipped, renamed or will need an answer, and
+  which existing folders get merged. "Details..." lists every clash with both sizes and dates.
 - Inside archives: view, edit and update files, delete, rename, comments (ZIP, RAR), test
   selected files, volume sets, and one-step undo (Ctrl+Z).
 

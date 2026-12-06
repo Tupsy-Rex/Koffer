@@ -124,6 +124,7 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 - ✅ **8.1 live throughput:** MB/s and time left from a speed meter in the job context; shown in the progress window, Jobs list, Plasma job (`setSpeed`) and CLI. 7-Zip and RAR jobs, which report only percentages, are turned into bytes with the entry or input sizes.
 - ✅ **9.3 subtree selection:** a selected folder already brought its contents to every operation; now the tree shows them as selected, and names inside a selected folder are dropped before any operation or count (no double work).
 - ✅ **11.1 screenshots:** `koffer --screenshots` + `scripts/screenshots.sh` grab the main window, an archive with the preview pane, and the Extract and Add dialogs offscreen; in the README and AppStream metadata (image URLs use the `OWNER` placeholder until the repo is public); CI regenerates them as an artifact. No animated demo yet.
+- ✅ **8.3 collision preview:** the Extract dialog plans the extraction against the destination as the options change (debounced, in the background) and shows a one-line summary: new, replaced, asked, renamed, skipped, cannot be written, merged folders. "Details..." opens the list of clashes with sizes and dates on both sides. The planner follows the same rules as the real merge, and a test checks them against an actual extraction for every update/overwrite combination. Works inside an archive and for one selected archive in a folder; several archives at once only extract.
 
 ## Suggested order for Roadmap 3
 
