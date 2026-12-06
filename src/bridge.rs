@@ -610,7 +610,19 @@ fn store_settings(v: &Value) {
 // ---------- helpers ----------
 
 fn names_of(json_list: &QString) -> Vec<String> {
-    serde_json::from_str::<Vec<String>>(&json_list.to_string()).unwrap_or_default().into_iter().filter(|n| n != "..").collect()
+    let names: Vec<String> = serde_json::from_str::<Vec<String>>(&json_list.to_string()).unwrap_or_default().into_iter().filter(|n| n != "..").collect();
+    outermost(names)
+}
+
+/// Drops names inside another selected name ("docs/a.txt" when "docs" is selected too): a selected
+/// folder already brings everything in it, and listing its contents again would extract, hash,
+/// count or delete them twice. Keeps the order of the rest.
+fn outermost(names: Vec<String>) -> Vec<String> {
+    let set: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+    let inside = |n: &str| n.char_indices().any(|(i, c)| c == '/' && i > 0 && set.contains(&n[..i]));
+    let keep: Vec<bool> = names.iter().map(|n| !inside(n)).collect();
+    let mut seen = std::collections::HashSet::new();
+    names.into_iter().zip(keep).filter(|(n, k)| *k && seen.insert(n.clone())).map(|(n, _)| n).collect()
 }
 
 fn expand(path: &str) -> PathBuf {
@@ -3377,5 +3389,29 @@ impl BackendRust {
     fn asking_job(&mut self) -> Option<&mut JobSlot> {
         let id = self.st.asking.or_else(|| self.st.jobs.iter().find(|j| j.heavy).or_else(|| self.st.jobs.first()).map(|j| j.id))?;
         self.st.jobs.iter_mut().find(|j| j.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outermost;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn contents_of_a_selected_folder_are_not_listed_twice() {
+        assert_eq!(outermost(v(&["docs", "docs/a.txt", "docs/sub/b.txt", "readme"])), v(&["docs", "readme"]));
+        // order and position of the folder do not matter
+        assert_eq!(outermost(v(&["docs/sub/b.txt", "x", "docs"])), v(&["x", "docs"]));
+        // nested folders: only the outermost one stays
+        assert_eq!(outermost(v(&["a/b", "a/b/c", "a/b/c/d"])), v(&["a/b"]));
+    }
+
+    #[test]
+    fn similar_names_are_not_mistaken_for_contents() {
+        assert_eq!(outermost(v(&["doc", "docs/a.txt", "doc.txt"])), v(&["doc", "docs/a.txt", "doc.txt"]));
+        assert_eq!(outermost(v(&["a", "a", "b"])), v(&["a", "b"]));
     }
 }

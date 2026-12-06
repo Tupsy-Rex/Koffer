@@ -114,6 +114,15 @@ FocusScope {
     }
     function clearSelection() { setSelection([]) }
     function selectAll() { setSelection(allNames()) }
+    // Whether a folder that contains `name` (a tree path like "docs/sub/file") is selected:
+    // selecting a folder selects everything in it.
+    function included(name) {
+        for (var i = name.lastIndexOf("/"); i > 0; i = name.lastIndexOf("/")) {
+            name = name.substring(0, i)
+            if (selected[name] === true) return true
+        }
+        return false
+    }
     function invertSelection() {
         setSelection(allNames().filter(function (n) { return selected[n] !== true }))
     }
@@ -439,10 +448,14 @@ FocusScope {
                 required property bool hasChildren
                 required property bool expanded
                 readonly property bool isSel: ft.selCount >= 0 && ft.selected[name] === true && !isUp
+                // inside a selected folder: part of the selection, shown lighter
+                readonly property bool isIncl: !isSel && depth > 0 && ft.selCount > 0 && ft.included(name)
                 readonly property bool isCur: index === ft.currentIndex
                 width: list.contentWidth
                 height: ft.rowHeight
-                color: isSel ? sys.highlight : ft.bg(index % 2 ? sys.alternateBase : sys.base)
+                color: isSel ? sys.highlight
+                    : isIncl ? Qt.tint(ft.bg(index % 2 ? sys.alternateBase : sys.base), Qt.alpha(sys.highlight, 0.3))
+                    : ft.bg(index % 2 ? sys.alternateBase : sys.base)
 
                 Rectangle {
                     anchors.fill: parent

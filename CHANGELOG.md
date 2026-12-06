@@ -20,6 +20,9 @@ written in Rust with Qt Quick.
   Pause and Cancel now also act in the middle of one huge file in .tar archives.
 - Live speed: the progress window, the Jobs list, Plasma's job notification and the `koffer`
   command line show MB/s, and time left now comes from the measured speed of the last seconds.
+- Selecting a folder in the Details tree selects its whole subtree: open folders inside it show
+  as part of the selection, and files inside a selected folder are no longer extracted, tested,
+  hashed, deleted or counted twice when they are selected too.
 - Universal opener: disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2, WIM), installers and packages
   (MSI, DEB, RPM, APK, AppX, MSIX) open like archives; programs, Office files, EPUBs, comics and
   AppImages can be opened inside with Ctrl+PgDn or the tree arrow, and extracted from.

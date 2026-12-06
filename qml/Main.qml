@@ -1223,6 +1223,13 @@ ApplicationWindow {
                     var it = table.delegateItem(i)
                     check(i === table.indexOfName("docs") + 1 && it !== null && it.label === "sub" && it.depth === 1, "opening docs shows docs/sub right below it, indented")
                     check(table.delegateItem(table.indexOfName("docs")).expanded && table.indexOfName("docs/readme.txt") > i, "docs is marked open and lists its files after its folders")
+                    // selecting a folder selects its whole subtree
+                    table.setSelection(["docs", "docs/readme.txt"])
+                    check(it.isIncl, "rows inside a selected folder show as part of the selection")
+                    check(!table.delegateItem(table.indexOfName("docs")).isIncl, "the selected folder itself is selected, not 'included'")
+                    check(backend.selectionText(JSON.stringify(table.selectedNames())) === "docs", "a file inside a selected folder is not counted twice: " + backend.selectionText(JSON.stringify(table.selectedNames())))
+                    table.setSelection([])
+                    check(!it.isIncl, "clearing the selection clears the subtree highlight")
                     backend.toggleExpand("docs")
                     check(table.indexOfName("docs/sub") < 0, "closing docs hides its entries again")
                     return true

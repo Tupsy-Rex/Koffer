@@ -122,6 +122,7 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 ## Roadmap 3 progress
 
 - ✅ **8.1 live throughput:** MB/s and time left from a speed meter in the job context; shown in the progress window, Jobs list, Plasma job (`setSpeed`) and CLI. 7-Zip and RAR jobs, which report only percentages, are turned into bytes with the entry or input sizes.
+- ✅ **9.3 subtree selection:** a selected folder already brought its contents to every operation; now the tree shows them as selected, and names inside a selected folder are dropped before any operation or count (no double work).
 
 ## Suggested order for Roadmap 3
 
