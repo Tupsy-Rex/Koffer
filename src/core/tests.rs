@@ -579,3 +579,103 @@ fn entries_move_into_other_folders_of_the_archive() {
         assert_eq!(fs::read_to_string(out.join("docs/a.txt")).unwrap(), "docs/a.txt", "{name}");
     }
 }
+
+#[test]
+fn single_entries_are_read_into_memory() {
+    let d = fixture();
+    fs::write(d.join("src/sub/long.txt"), "x".repeat(100_000)).unwrap();
+    let ctx = Ctx::silent(Choice::Yes);
+    for (name, fmt, temp) in [("r.zip", "zip", false), ("r.tar", "tar", false), ("r.tar.zst", "tar.zst", false), ("r.tar.gz", "tar.gz", false), ("r.7z", "7z", true)] {
+        let arc = add(&d, name, fmt, &["a.txt", "sub"], "", "");
+        let mut o = ops::open(&ctx, &arc).unwrap();
+        let mut got = std::collections::BTreeMap::new();
+        let wanted = ["sub/long.txt".to_string(), "a.txt".into(), "sub".into(), "missing.txt".into()];
+        let used_temp = ops::read_entries(&ctx, &mut o, &wanted, 1000, &mut |p, data, size| {
+            got.insert(p.to_string(), (data, size));
+        })
+        .unwrap();
+        assert_eq!(used_temp, temp, "{name}: only formats without a built-in reader need a temporary folder");
+        assert_eq!(got.keys().cloned().collect::<Vec<_>>(), ["a.txt", "sub/long.txt"], "{name}: folders and missing names are skipped");
+        assert_eq!(got["a.txt"], (b"hello".to_vec(), 5), "{name}");
+        let (long, size) = &got["sub/long.txt"];
+        assert_eq!((long.len(), *size), (1000, 100_000), "{name}: at most `limit` bytes, with the whole size");
+    }
+    // an encrypted ZIP entry goes through 7-Zip with the archive's password
+    let enc = add(&d, "e.zip", "zip", &["a.txt"], "", "pw");
+    let mut o = ops::open(&ctx, &enc).unwrap();
+    o.password = Some("pw".into());
+    let mut data = vec![];
+    assert!(ops::read_entries(&ctx, &mut o, &["a.txt".into()], 1 << 20, &mut |_, d, _| data = d).unwrap());
+    assert_eq!(data, b"hello");
+}
+
+#[test]
+fn archives_inside_archives_open_from_memory() {
+    let d = fixture();
+    let ctx = Ctx::silent(Choice::Yes);
+    let mk = |archive: &Path, fmt: &str, base: &Path, items: &[&str]| {
+        ops::add(&ctx, &AddSpec { archive: archive.to_string_lossy().into(), format: fmt.into(), level: 3, base_dir: base.to_string_lossy().into(), items: items.iter().map(|s| s.to_string()).collect(), ..Default::default() }).unwrap();
+    };
+    // outer.zip / photos.tar.zst / deep.zip / a.txt, and a 7z next to the tar
+    let lvl = d.join("lvl");
+    fs::create_dir_all(&lvl).unwrap();
+    mk(&lvl.join("deep.zip"), "zip", &d.join("src"), &["a.txt", "sub"]);
+    fs::write(lvl.join("note.txt"), "note").unwrap();
+    mk(&lvl.join("photos.tar.zst"), "tar.zst", &lvl, &["deep.zip", "note.txt"]);
+    mk(&lvl.join("other.7z"), "7z", &d.join("src"), &["a.txt"]);
+    mk(&d.join("outer.zip"), "zip", &lvl, &["photos.tar.zst", "other.7z"]);
+
+    let mut outer = ops::open(&ctx, &d.join("outer.zip")).unwrap();
+    let (mut tar, in_memory) = ops::open_nested(&ctx, &mut outer, "photos.tar.zst").unwrap();
+    assert!(in_memory && !tar.path.exists(), "the tar inside the ZIP is opened from memory: {}", tar.path.display());
+    assert!(tar.index.get("deep.zip").is_some() && tar.index.get("note.txt").is_some(), "{:?}", tar.index.entries);
+    let (mut deep, in_memory) = ops::open_nested(&ctx, &mut tar, "deep.zip").unwrap();
+    assert!(in_memory && !deep.path.exists(), "two levels deep, still nothing on disk");
+    let mut text = vec![];
+    assert!(!ops::read_entries(&ctx, &mut deep, &["sub/b.txt".into()], 100, &mut |_, data, _| text = data).unwrap());
+    assert_eq!(text, b"world");
+    assert!(ops::test(&ctx, &mut deep, &[]).unwrap(), "testing works from memory");
+    let out = d.join("out");
+    ops::extract_raw(&ctx, &mut deep, &[], &out).unwrap();
+    assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
+    assert!(!deep.path.exists() && !tar.path.exists(), "reading, testing and extracting write no temporary archive");
+
+    // other formats inside are extracted to a temporary file, as before
+    let (seven, in_memory) = ops::open_nested(&ctx, &mut outer, "other.7z").unwrap();
+    assert!(!in_memory && seven.path.exists() && seven.index.get("a.txt").is_some());
+
+    // changing an archive held in memory writes it out first (7-Zip and the tar writer need a file)
+    ops::delete(&ctx, &mut tar, &["note.txt".into()]).unwrap();
+    assert!(tar.path.exists());
+    let tar2 = ops::open(&ctx, &tar.path).unwrap();
+    assert!(tar2.index.get("note.txt").is_none() && tar2.index.get("deep.zip").is_some());
+    // ... and the change is carried back into the real archive
+    let before = fs::read(d.join("outer.zip")).unwrap();
+    assert_eq!(ops::write_back(&ctx, &tar.path).unwrap(), [d.join("outer.zip")]);
+    let reopen = |inner: &[&str]| {
+        let mut a = ops::open(&ctx, &d.join("outer.zip")).unwrap();
+        for i in inner {
+            a = ops::open_nested(&ctx, &mut a, i).unwrap().0;
+        }
+        a
+    };
+    let t = reopen(&["photos.tar.zst"]);
+    assert!(t.index.get("note.txt").is_none() && t.index.get("deep.zip").is_some(), "{:?}", t.index.entries);
+    assert!(reopen(&[]).index.get("other.7z").is_some(), "the rest of the outer archive is untouched");
+    // two levels deep: deep.zip inside the tar inside outer.zip
+    let mut tar = reopen(&["photos.tar.zst"]);
+    let (mut deep, _) = ops::open_nested(&ctx, &mut tar, "deep.zip").unwrap();
+    ops::rename(&ctx, &mut deep, "a.txt", "renamed.txt").unwrap();
+    assert_eq!(ops::write_back(&ctx, &deep.path).unwrap(), [tar.path.clone(), d.join("outer.zip")]);
+    let deep2 = reopen(&["photos.tar.zst", "deep.zip"]);
+    assert!(deep2.index.get("renamed.txt").is_some() && deep2.index.get("a.txt").is_none() && deep2.index.get("sub/b.txt").is_some(), "{:?}", deep2.index.entries);
+    let mut deep2 = deep2;
+    assert!(ops::test(&ctx, &mut deep2, &[]).unwrap());
+    // Undo restores the real file, with a label that says where the change went
+    let slot = super::undo::info().unwrap();
+    assert_eq!(slot.archive, d.join("outer.zip").to_string_lossy(), "{slot:?}");
+    assert!(slot.label.starts_with("Rename a.txt to renamed.txt") && slot.label.ends_with("(inside outer.zip)"), "{}", slot.label);
+    super::undo::restore().unwrap();
+    assert!(reopen(&["photos.tar.zst", "deep.zip"]).index.get("a.txt").is_some());
+    assert_ne!(fs::read(d.join("outer.zip")).unwrap(), before, "undo goes back one change: the first write-back stays");
+}

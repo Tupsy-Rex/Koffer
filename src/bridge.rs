@@ -517,7 +517,6 @@ pub struct State {
     temps: Vec<TempWatch>,
     settings: Value,
     preview_gen: Arc<AtomicU64>,
-    preview_dir: Option<PathBuf>,
     /// bumped for every extraction preview asked for; older answers are dropped
     plan_gen: Arc<AtomicU64>,
 }
@@ -1001,6 +1000,10 @@ struct Outcome {
     peek: Option<(PathBuf, Opened)>,
     /// close this folder-tree entry again (its archive could not be read)
     untree: Option<String>,
+    /// outer archives that changed because a change inside them was written back: new listings
+    restack: Vec<Opened>,
+    /// an outer archive restored by Undo: show it again, dropping the levels opened inside it
+    back_to: Option<Opened>,
 }
 
 fn fail(e: OpError) -> Outcome {
@@ -1019,6 +1022,12 @@ impl qobject::Backend {
     // ---------- view building ----------
 
     fn rebuild(mut self: Pin<&mut Self>) {
+        // inner archives held in memory live as long as a tab shows them
+        {
+            let st = &self.rust().st;
+            let keep: Vec<&Path> = st.stack.iter().chain(st.tabs.iter().flat_map(|t| t.stack.iter())).map(|lv| lv.arc.path.as_path()).collect();
+            crate::core::memarc::retain(&keep);
+        }
         if self.rust().st.suppress {
             return;
         }
@@ -1543,6 +1552,29 @@ impl qobject::Backend {
             }
             self.as_mut().rebuild();
         }
+        if !out.restack.is_empty() || out.back_to.is_some() {
+            let st = self.as_mut().st();
+            for a in out.restack {
+                if let Some(lv) = st.stack.iter_mut().find(|lv| lv.arc.path == a.path) {
+                    let pw = lv.arc.password.take();
+                    lv.arc = a;
+                    lv.arc.password = lv.arc.password.take().or(pw);
+                }
+            }
+            if let Some(a) = out.back_to {
+                if let Some(i) = st.stack.iter().position(|lv| lv.arc.path == a.path) {
+                    st.stack.truncate(i + 1);
+                    let lv = &mut st.stack[i];
+                    let pw = lv.arc.password.take();
+                    lv.arc = a;
+                    lv.arc.password = lv.arc.password.take().or(pw);
+                    if !lv.dir.is_empty() && !lv.arc.index.is_dir(&lv.dir) {
+                        lv.dir.clear();
+                    }
+                }
+            }
+            self.as_mut().rebuild();
+        }
         if out.refresh {
             self.as_mut().rebuild();
         }
@@ -1597,13 +1629,24 @@ impl qobject::Backend {
         });
     }
 
+    /// Fresh listing of `path` after it was changed. An archive opened inside another one is first
+    /// written back into it (and so on up to the real file); those outer listings are renewed too.
     fn reload_outcome(ctx: &Ctx, path: &Path, pw: Option<String>, message: String) -> Outcome {
+        let (written, problem) = match ops::write_back(ctx, path) {
+            Ok(w) => (w, None),
+            Err(e) => (vec![], Some(e.to_string())),
+        };
+        // (the levels keep the passwords they were opened with)
+        let restack = written.iter().filter_map(|p| ops::open(ctx, p).ok()).collect();
         match ops::open(ctx, path) {
             Ok(mut a) => {
                 if a.password.is_none() {
                     a.password = pw;
                 }
-                Outcome { ok: true, message, reload: Some(a), ..Default::default() }
+                match problem {
+                    Some(m) => Outcome { ok: false, message: m, reload: Some(a), ..Default::default() },
+                    None => Outcome { ok: true, message, reload: Some(a), restack, ..Default::default() },
+                }
             }
             Err(e) => fail(e),
         }
@@ -1797,18 +1840,14 @@ impl qobject::Backend {
                 return;
             }
             {
-                // nested archive: extract to temp and open it on top of the stack
+                // nested archive: read into memory (ZIP, tar) or extract to temp, and open it on top of the stack
                 let mut arc = lv.arc.clone();
                 let display = format!("{}/{}", lv.display, path);
                 let p2 = path.clone();
                 let label = entry::base(&path).to_string();
                 self.spawn_job("open", "Opening archive".into(), format!("Reading {label}"), move |ctx| {
-                    let tmp = match ops::extract_temp(ctx, &mut arc, std::slice::from_ref(&p2)) {
-                        Ok(t) => t,
-                        Err(e) => return fail(e),
-                    };
-                    match ops::open(ctx, &tmp.join(&p2)) {
-                        Ok(a) => Outcome { ok: true, open: Some((a, display, String::new(), true, vec![])), password: arc.password, ..Default::default() },
+                    match ops::open_nested(ctx, &mut arc, &p2) {
+                        Ok((a, _)) => Outcome { ok: true, open: Some((a, display, String::new(), true, vec![])), password: arc.password, ..Default::default() },
                         Err(e) => fail(e),
                     }
                 });
@@ -2012,7 +2051,13 @@ impl qobject::Backend {
             }
             match current {
                 Some((p, pw)) if p == archive => Self::reload_outcome(ctx, &p, pw, String::new()),
-                _ => Outcome { ok: true, refresh: true, data: json!({"archive": archive.to_string_lossy()}).to_string(), ..Default::default() },
+                _ => {
+                    // e.g. an edited file saved back after leaving the (nested) archive it came from
+                    if let Err(e) = ops::write_back(ctx, &archive) {
+                        return fail(e);
+                    }
+                    Outcome { ok: true, refresh: true, data: json!({"archive": archive.to_string_lossy()}).to_string(), ..Default::default() }
+                }
             }
         });
     }
@@ -2884,9 +2929,6 @@ impl qobject::Backend {
     pub fn request_preview(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
         let gen = self.rust().st.preview_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(old) = self.as_mut().st().preview_dir.take() {
-            let _ = std::fs::remove_dir_all(old);
-        }
         let Some(row) = self.row(&name).cloned() else {
             self.as_mut().preview_ready(q("{}"));
             return;
@@ -2915,15 +2957,17 @@ impl qobject::Backend {
         // a one-entry index keeps this cheap even for huge archives
         let mut mini = Opened { path: lv.arc.path.clone(), index: Index::new(vec![entry]), props: Default::default(), password: lv.arc.password.clone() };
         let gen_now = self.rust().st.preview_gen.clone();
-        let tmp = util::new_temp_dir("preview");
-        self.as_mut().st().preview_dir = Some(tmp.clone());
         let thread = self.qt_thread();
         let inner = row.path.clone();
+        // images are shown whole, text needs only its start
+        let limit = if image_mime(&inner).is_some() { mini.index.get(&inner).map_or(0, |e| e.size) } else { PREVIEW_TEXT };
         std::thread::spawn(move || {
             let ctx = Ctx::silent(Choice::No);
-            match ops::extract_raw(&ctx, &mut mini, std::slice::from_ref(&inner), &tmp) {
-                Ok(_) => merge_json(&mut base, preview_of(&tmp.join(&inner))),
-                Err(_) => base["note"] = json!("Preview not available"),
+            let mut got = None;
+            let r = ops::read_entries(&ctx, &mut mini, std::slice::from_ref(&inner), limit, &mut |_, data, size| got = Some((data, size)));
+            match (r, got) {
+                (Ok(_), Some((data, size))) => merge_json(&mut base, preview_of_bytes(&inner, &data, size)),
+                _ => base["note"] = json!("Preview not available"),
             }
             if gen_now.load(Ordering::SeqCst) == gen {
                 let info = base.to_string();
@@ -3269,12 +3313,18 @@ impl qobject::Backend {
     /// Restores the archive as it was before the last change (job "undo").
     pub fn start_undo(self: Pin<&mut Self>) {
         let current = self.top().map(|lv| (lv.arc.path.clone(), lv.arc.password.clone()));
+        // a change made inside a nested archive is undone in the real file further down the stack
+        let outer: Vec<PathBuf> = self.rust().st.stack.iter().map(|lv| lv.arc.path.clone()).collect();
         let label = crate::core::undo::info().map(|s| s.label).unwrap_or_default();
         self.spawn_job("undo", "Undo".into(), format!("Undo: {label}"), move |ctx| match crate::core::undo::restore() {
             Ok(path) => {
                 let message = format!("Undone: {label}");
                 match current {
                     Some((p, pw)) if p == path => Self::reload_outcome(ctx, &p, pw, message),
+                    _ if outer.contains(&path) => match ops::open(ctx, &path) {
+                        Ok(a) => Outcome { ok: true, message, back_to: Some(a), ..Default::default() },
+                        Err(e) => fail(e),
+                    },
                     _ => Outcome { ok: true, refresh: true, message, ..Default::default() },
                 }
             }
@@ -3422,10 +3472,27 @@ impl qobject::Backend {
 
 /// Text / hex / image description of a file for the viewer and preview pane.
 /// Reads at most `limit` bytes.
+/// The MIME type of an image the preview can show, from the file name.
+fn image_mime(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    let ext = lower.rsplit_once('.')?.1;
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+/// How much of a text file the preview pane shows.
+const PREVIEW_TEXT: u64 = 64 * 1024;
+
 fn view_json(path: &Path, mode: &str, limit: u64) -> Value {
-    let lower = path.to_string_lossy().to_lowercase();
-    let is_image = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico"].iter().any(|e| lower.ends_with(e));
-    if (mode == "auto" || mode == "image") && is_image {
+    if (mode == "auto" || mode == "image") && image_mime(&path.to_string_lossy()).is_some() {
         return json!({"kind": "image", "url": file_url(path)});
     }
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -3434,6 +3501,11 @@ fn view_json(path: &Path, mode: &str, limit: u64) -> Value {
         use std::io::Read;
         let _ = f.take(limit).read_to_end(&mut data);
     }
+    view_bytes(&data, size, mode)
+}
+
+/// Text or hex view of the first bytes of a file whose whole size is `size`.
+fn view_bytes(data: &[u8], size: u64, mode: &str) -> Value {
     let head = &data[..data.len().min(8192)];
     let binary = head.contains(&0) || (std::str::from_utf8(head).is_err() && String::from_utf8_lossy(head).matches('\u{FFFD}').count() > 32);
     if mode == "hex" || (mode == "auto" && binary) {
@@ -3457,16 +3529,25 @@ fn view_json(path: &Path, mode: &str, limit: u64) -> Value {
         }
         return json!({"kind": "hex", "text": s, "size": util::group(size), "truncated": size > 262144});
     }
-    json!({"kind": "text", "text": String::from_utf8_lossy(&data), "size": util::group(size), "truncated": size > data.len() as u64})
+    json!({"kind": "text", "text": String::from_utf8_lossy(data), "size": util::group(size), "truncated": size > data.len() as u64})
 }
 
 /// Preview-pane flavour of `view_json`: small text excerpt, images by URL, binaries as info.
 fn preview_of(path: &Path) -> Value {
-    let mut v = view_json(path, "auto", 64 * 1024);
-    if v["kind"] == "hex" {
-        v = json!({"kind": "info", "note": "Binary file"});
+    binary_as_info(view_json(path, "auto", PREVIEW_TEXT))
+}
+
+/// Preview of a file read into memory (from inside an archive): images as a data: URL, so
+/// nothing is written to disk.
+fn preview_of_bytes(name: &str, data: &[u8], size: u64) -> Value {
+    if let Some(mime) = image_mime(name) {
+        return json!({"kind": "image", "url": format!("data:{mime};base64,{}", util::base64(data))});
     }
-    v
+    binary_as_info(view_bytes(data, size, "auto"))
+}
+
+fn binary_as_info(v: Value) -> Value {
+    if v["kind"] == "hex" { json!({"kind": "info", "note": "Binary file"}) } else { v }
 }
 
 fn merge_json(base: &mut Value, extra: Value) {

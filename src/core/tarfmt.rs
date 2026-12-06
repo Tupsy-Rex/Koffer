@@ -82,7 +82,7 @@ impl<R: Read> Read for Counting<'_, R> {
 }
 
 fn open_reader<'a>(path: &Path, comp: Comp, counter: Arc<AtomicU64>, watch: Option<Watch<'a>>) -> io::Result<Box<dyn Read + 'a>> {
-    let f = Counting { inner: BufReader::with_capacity(1 << 16, File::open(path)?), n: counter, watch };
+    let f = Counting { inner: super::memarc::open(path)?, n: counter, watch };
     Ok(match comp {
         Comp::None => Box::new(f),
         Comp::Gzip => Box::new(flate2::read::MultiGzDecoder::new(f)),
@@ -119,7 +119,7 @@ pub fn list(path: &Path) -> OpResult<Vec<Entry>> {
 /// and shows progress.
 pub fn list_with(ctx: Option<&Ctx>, path: &Path) -> OpResult<Vec<Entry>> {
     let comp = comp_for(path).unwrap_or(Comp::None);
-    let watch = ctx.map(|ctx| Watch { ctx, total: std::fs::metadata(path).map(|m| m.len()).unwrap_or(1), name: Rc::default() });
+    let watch = ctx.map(|ctx| Watch { ctx, total: super::memarc::len(path).unwrap_or(1), name: Rc::default() });
     let mut ar = tar::Archive::new(open_reader(path, comp, Arc::default(), watch)?);
     let cancelled = |x: io::Error| if ctx.map(|c| c.cancelled()).unwrap_or(false) { OpError::Cancelled } else { err(x) };
     let mut out = Vec::new();
@@ -154,7 +154,7 @@ fn selected(p: &str, sel: &[String]) -> bool {
 
 pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<()> {
     let comp = comp_for(path).unwrap_or(Comp::None);
-    let total = std::fs::metadata(path)?.len().max(1);
+    let total = super::memarc::len(path).ok_or_else(|| err(io::ErrorKind::NotFound.into()))?.max(1);
     let counter = Arc::new(AtomicU64::new(0));
     let name = Rc::new(RefCell::new(String::new()));
     let watch = Watch { ctx, total, name: name.clone() };
@@ -182,9 +182,34 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
     Ok(())
 }
 
+/// Reads the entries `wanted` (normalized paths of files) into memory in one pass over the
+/// archive, at most `limit` bytes of each: `found(path, data, whole size)`. Stops reading as soon
+/// as all of them were seen. Folders, links and missing entries are skipped.
+pub fn read_entries(ctx: &Ctx, path: &Path, wanted: &[String], limit: u64, found: &mut dyn FnMut(&str, Vec<u8>, u64)) -> OpResult<()> {
+    let comp = comp_for(path).unwrap_or(Comp::None);
+    let mut left: std::collections::HashSet<&str> = wanted.iter().map(String::as_str).collect();
+    let mut ar = tar::Archive::new(open_reader(path, comp, Arc::default(), None)?);
+    for e in ar.entries().map_err(err)? {
+        if left.is_empty() {
+            break;
+        }
+        ctx.checkpoint()?;
+        let e = e.map_err(err)?;
+        let p = normalize(&e.path().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+        if !e.header().entry_type().is_file() || !left.remove(p.as_str()) {
+            continue;
+        }
+        let size = e.size();
+        let mut data = Vec::with_capacity(size.min(limit) as usize);
+        e.take(limit).read_to_end(&mut data).map_err(err)?;
+        found(&p, data, size);
+    }
+    Ok(())
+}
+
 pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<()> {
     let comp = comp_for(path).unwrap_or(Comp::None);
-    let total = std::fs::metadata(path)?.len().max(1);
+    let total = super::memarc::len(path).ok_or_else(|| err(io::ErrorKind::NotFound.into()))?.max(1);
     let counter = Arc::new(AtomicU64::new(0));
     let name = Rc::new(RefCell::new(String::new()));
     let watch = Watch { ctx, total, name: name.clone() };

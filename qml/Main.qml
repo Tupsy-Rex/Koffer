@@ -1646,6 +1646,17 @@ ApplicationWindow {
                 function () {
                     if (!jobDone || backend.busy || table.indexOfName("readme.txt") < 0) return false
                     check(jobOk && has(names(), "readme.txt"), "undo puts readme.txt back")
+                    root.previewInfo = ({})
+                    root.previewOn = true
+                    table.setCurrent(table.indexOfName("readme.txt"), 0)
+                    root.refreshPreview()
+                    return true
+                },
+                function () {
+                    if (root.previewInfo.name !== "readme.txt") return false
+                    check(root.previewInfo.kind === "text" && root.previewInfo.text === "hello\n",
+                          "the preview of a file in a ZIP is read straight into memory: " + JSON.stringify(root.previewInfo))
+                    root.previewOn = false
                     backend.goUp()
                     backend.goUp()
                     return true
@@ -1712,6 +1723,93 @@ ApplicationWindow {
                     root.dropFiles([dir + "/docs"])
                     check(addDialog.visible, "without drop profiles a drop opens the Add dialog")
                     closeAll()
+                    // an archive inside an archive: nest.zip / new.tar.zst / docs / readme.txt
+                    resetJob()
+                    backend.startAdd(JSON.stringify({ archive: dir + "/nest.zip", format: "zip", level: 3, baseDir: dir, items: ["new.tar.zst"], prefix: "" }))
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk, "nest.zip is created " + jobMessage)
+                    backend.navigate(dir + "/nest.zip")
+                    return true
+                },
+                function () {
+                    if (!backend.inArchive || backend.busy || table.indexOfName("new.tar.zst") < 0) return false
+                    root.activate("new.tar.zst")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.location.endsWith("nest.zip/new.tar.zst") || table.indexOfName("docs") < 0) return false
+                    check(true, "a tar.zst inside a ZIP opens on double-click: " + backend.location)
+                    root.activate("docs")
+                    return true
+                },
+                function () {
+                    if (backend.busy || table.indexOfName("readme.txt") < 0) return false
+                    root.previewInfo = ({})
+                    root.previewOn = true
+                    table.setCurrent(table.indexOfName("readme.txt"), 0)
+                    root.refreshPreview()
+                    return true
+                },
+                function () {
+                    if (root.previewInfo.name !== "readme.txt") return false
+                    check(root.previewInfo.kind === "text" && root.previewInfo.text === "hello\n", "the preview two archives deep shows readme.txt: " + JSON.stringify(root.previewInfo))
+                    root.previewOn = false
+                    // a change inside the inner archive goes back into nest.zip
+                    resetJob()
+                    backend.startRename("readme.txt", "inner-renamed.txt")
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && has(names(), "inner-renamed.txt") && /\(inside nest\.zip\)$/.test(root.undoInfo.label),
+                          "renaming inside new.tar.zst (inside nest.zip) works and is undone in nest.zip: " + jobMessage + " " + root.undoInfo.label)
+                    backend.navigate(dir)
+                    return true
+                },
+                function () {
+                    if (backend.inArchive || backend.busy) return false
+                    backend.navigate(dir + "/nest.zip")
+                    return true
+                },
+                function () {
+                    if (!backend.inArchive || backend.busy || table.indexOfName("new.tar.zst") < 0) return false
+                    root.activate("new.tar.zst")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.location.endsWith("nest.zip/new.tar.zst") || table.indexOfName("docs") < 0) return false
+                    root.activate("docs")
+                    return true
+                },
+                function () {
+                    if (backend.busy || table.count < 2) return false
+                    check(has(names(), "inner-renamed.txt") && !has(names(), "readme.txt"), "reopened from disk, nest.zip holds the renamed file: " + names())
+                    resetJob()
+                    backend.startUndo()
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && backend.location.endsWith("nest.zip"), "Ctrl+Z restores nest.zip and shows it again: " + jobMessage + " " + backend.location)
+                    root.activate("new.tar.zst")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.location.endsWith("nest.zip/new.tar.zst") || table.indexOfName("docs") < 0) return false
+                    root.activate("docs")
+                    return true
+                },
+                function () {
+                    if (backend.busy || table.count < 2) return false
+                    check(has(names(), "readme.txt") && !has(names(), "inner-renamed.txt"), "after undo the inner archive has readme.txt again: " + names())
+                    backend.navigate(dir)
+                    return true
+                },
+                function () {
+                    if (backend.inArchive || backend.busy) return false
                     resetJob()
                     backend.startExtract('["demo.7z"]', JSON.stringify({ dest: "", smart: true, update: 0, overwrite: 2, paths: 0, keepBroken: false, subfolders: false }))
                     return true

@@ -6,7 +6,7 @@ use super::entry::{normalize, Entry, Props};
 use super::job::{Ctx, OpError};
 use super::util;
 use std::fs::File;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 /// Why the built-in reader handed an operation back to 7-Zip.
@@ -16,9 +16,9 @@ pub enum Fallback {
     Unsupported,
 }
 
-fn open(path: &Path) -> Result<zip::ZipArchive<BufReader<File>>, Fallback> {
-    let f = File::open(path).map_err(|_| Fallback::Unsupported)?;
-    zip::ZipArchive::new(BufReader::new(f)).map_err(|_| Fallback::Unsupported)
+fn open(path: &Path) -> Result<zip::ZipArchive<super::memarc::Source>, Fallback> {
+    let f = super::memarc::open(path).map_err(|_| Fallback::Unsupported)?;
+    zip::ZipArchive::new(f).map_err(|_| Fallback::Unsupported)
 }
 
 fn to_unix(dt: zip::DateTime) -> Option<i64> {
@@ -62,7 +62,7 @@ pub fn list(path: &Path) -> Result<(Vec<Entry>, Props), Fallback> {
         kind: "zip".into(),
         method: String::new(),
         comment: String::from_utf8_lossy(ar.comment()).trim().to_string(),
-        physical_size: std::fs::metadata(path).ok().map(|m| m.len()),
+        physical_size: super::memarc::len(path),
         ..Default::default()
     };
     Ok((out, props))
@@ -184,6 +184,41 @@ fn walk(ctx: &Ctx, path: &Path, sel: &[String], dest: Option<&Path>) -> Result<u
     }
     ctx.progress(100, "");
     Ok(errors)
+}
+
+/// Reads the entries `wanted` (normalized archive paths of files) into memory, at most `limit`
+/// bytes of each, without writing anything to disk: `found(path, data, whole size)`. Entries that
+/// are missing, folders or symbolic links are skipped. Encrypted ones hand the job back to 7-Zip.
+pub fn read_entries(ctx: &Ctx, path: &Path, wanted: &[String], limit: u64, found: &mut dyn FnMut(&str, Vec<u8>, u64)) -> Result<(), Result<OpError, Fallback>> {
+    let mut ar = open(path).map_err(Err)?;
+    let mut at = std::collections::HashMap::new();
+    for i in 0..ar.len() {
+        let f = ar.by_index_raw(i).map_err(|_| Err(Fallback::Unsupported))?;
+        let name = normalize(&f.name().map(|n| n.to_string()).unwrap_or_default());
+        if wanted.contains(&name) && !f.is_dir() {
+            if f.encrypted() {
+                return Err(Err(Fallback::Encrypted));
+            }
+            at.insert(name, i);
+        }
+    }
+    for w in wanted {
+        let Some(&i) = at.get(w) else { continue };
+        ctx.checkpoint().map_err(Ok)?;
+        let mut f = match ar.by_index(i) {
+            Ok(f) => f,
+            Err(zip::result::ZipError::UnsupportedArchive(_)) => return Err(Err(Fallback::Unsupported)),
+            Err(e) => return Err(Ok(OpError::Failed(format!("{w}: {e}")))),
+        };
+        if f.is_symlink() {
+            continue;
+        }
+        let size = f.size();
+        let mut data = Vec::with_capacity(size.min(limit) as usize);
+        f.by_ref().take(limit).read_to_end(&mut data).map_err(|e| Ok(OpError::Failed(format!("{w}: {e}"))))?;
+        found(w, data, size);
+    }
+    Ok(())
 }
 
 /// Extracts `sel` (empty = all) with full paths into `dest`.

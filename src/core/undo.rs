@@ -80,6 +80,15 @@ pub fn commit(path: &Path) {
     }
 }
 
+/// Renames the change in the undo slot, e.g. when it was carried into an outer archive.
+pub fn relabel(label: &str) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut slot) = read_slot() {
+        slot.label = label.to_string();
+        let _ = std::fs::write(slot_path(), serde_json::to_string(&slot).unwrap_or_default());
+    }
+}
+
 /// Drops the undo slot (the change failed, or it was undone).
 pub fn discard() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());

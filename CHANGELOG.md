@@ -62,6 +62,13 @@ written in Rust with Qt Quick.
   selected files, volume sets, and one-step undo (Ctrl+Z).
 - Files and folders inside an archive can be dragged onto another of its folders (or onto
   "..") to move them there, without extracting and repacking; Ctrl+Z moves them back.
+- The preview pane and text search read files inside ZIP and tar archives straight into
+  memory: faster, and no temporary files.
+- ZIP and tar archives inside other archives (backup.zip/photos.tar.zst) open from memory:
+  quicker, and nothing is written to disk to browse, preview, search, test or extract them.
+- Changes made inside an archive that sits in another archive are saved into the outer archive
+  (up to the real file), and Ctrl+Z undoes them there. Before, they only changed a temporary
+  copy and were lost.
 
 ### Tools
 - Find with text and regular-expression search inside archives, checksums (CRC32, SHA-256,

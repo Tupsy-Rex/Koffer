@@ -2,7 +2,6 @@
 
 use super::job::{Ctx, OpResult};
 use super::ops::{self, Opened};
-use super::util;
 use regex::bytes::{Regex, RegexBuilder};
 use std::path::Path;
 
@@ -59,18 +58,13 @@ pub fn grep_archive(ctx: &Ctx, arc: &mut Opened, candidates: &[String], m: &Matc
         budget -= e.size;
         chosen.push(c.clone());
     }
-    if chosen.is_empty() {
-        return Ok(vec![]);
-    }
-    let tmp = util::new_temp_dir("grep");
-    let needed: u64 = chosen.iter().filter_map(|c| arc.index.get(c)).map(|e| e.size).sum();
-    if let Err(m) = util::check_space(needed, &tmp) {
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Err(super::job::OpError::Failed(m));
-    }
-    let r = ops::extract_raw(ctx, arc, &chosen, &tmp).map(|_| chosen.iter().filter(|c| grep_file(&tmp.join(c), m)).cloned().collect());
-    let _ = std::fs::remove_dir_all(&tmp);
-    r
+    let mut hits = Vec::new();
+    ops::read_entries(ctx, arc, &chosen, MAX_FILE, &mut |path, data, _| {
+        if m.is_match(&data) {
+            hits.push(path.to_string());
+        }
+    })?;
+    Ok(hits)
 }
 
 #[cfg(test)]
@@ -78,6 +72,7 @@ mod tests {
     use super::*;
     use crate::core::job::Choice;
     use crate::core::ops::AddSpec;
+    use crate::core::util;
 
     #[test]
     fn matcher_modes() {

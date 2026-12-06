@@ -183,7 +183,7 @@ pub fn open(ctx: &Ctx, path: &Path) -> OpResult<Opened> {
             let props = Props {
                 kind: comp.name().into(),
                 method: comp.name().into(),
-                physical_size: std::fs::metadata(path).ok().map(|m| m.len()),
+                physical_size: super::memarc::len(path),
                 ..Default::default()
             };
             Ok(Opened { path: path.to_path_buf(), index: Index::new(entries), props, password: None })
@@ -239,6 +239,48 @@ fn write_list(lines: &[String]) -> OpResult<PathBuf> {
     let p = util::new_temp_dir("list").join("files.txt");
     std::fs::write(&p, lines.join("\n") + "\n")?;
     Ok(p)
+}
+
+/// Hands the contents of the files `paths` (archive paths) to `found(path, data, whole size)`, at
+/// most `limit` bytes of each. ZIP and tar archives are read straight into memory; other formats
+/// (and encrypted ZIP entries) are extracted to a temporary folder that is removed again.
+/// Returns whether that temporary folder was needed.
+pub fn read_entries(ctx: &Ctx, arc: &mut Opened, paths: &[String], limit: u64, found: &mut dyn FnMut(&str, Vec<u8>, u64)) -> OpResult<bool> {
+    let wanted: Vec<String> = paths.iter().map(|p| normalize(p)).filter(|p| arc.index.get(p).is_some_and(|e| !e.is_dir)).collect();
+    if wanted.is_empty() {
+        return Ok(false);
+    }
+    if zipfmt::handles(&arc.path) {
+        match zipfmt::read_entries(ctx, &arc.path, &wanted, limit, found) {
+            Ok(()) => return Ok(false),
+            Err(Ok(e)) => return Err(e),
+            Err(Err(_fallback)) => {}
+        }
+    } else if reader_for(&arc.path) == Tool::Tar && !freearc::is_freearc(&arc.path) {
+        tarfmt::read_entries(ctx, &arc.path, &wanted, limit, found)?;
+        return Ok(false);
+    }
+    let tmp = util::new_temp_dir("read");
+    let needed: u64 = wanted.iter().filter_map(|p| arc.index.get(p)).map(|e| e.size).sum();
+    if let Err(m) = util::check_space(needed, &tmp) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(OpError::Failed(m));
+    }
+    let r = extract_raw(ctx, arc, &wanted, &tmp).map(|_| {
+        for w in &wanted {
+            let file = tmp.join(w);
+            let Ok(meta) = std::fs::symlink_metadata(&file) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let mut data = Vec::new();
+            if std::fs::File::open(&file).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, limit), &mut data)).is_ok() {
+                found(w, data, meta.len());
+            }
+        }
+    });
+    let _ = std::fs::remove_dir_all(&tmp);
+    r.map(|_| true)
 }
 
 /// Extracts `sel` (archive paths, empty = all) with full paths into `dest` (overwriting).
@@ -714,6 +756,85 @@ fn check_temp_space(index: &Index, sel: &[String], dir: &Path) -> OpResult<()> {
 
 /// Extracts `sel` with full paths into a new temporary folder and returns it. Checks free space
 /// first; on any failure the folder is removed again, so nothing half-written is left behind.
+/// Where an archive opened inside another one came from, so changes to it can be written back.
+#[derive(Clone, Debug)]
+pub struct NestLink {
+    pub parent: PathBuf,
+    /// its archive path inside `parent`
+    pub inner: String,
+    pub password: Option<String>,
+    pub encrypt_names: bool,
+}
+
+fn nest_links() -> &'static Mutex<std::collections::HashMap<PathBuf, NestLink>> {
+    static L: OnceLock<Mutex<std::collections::HashMap<PathBuf, NestLink>>> = OnceLock::new();
+    L.get_or_init(Mutex::default)
+}
+
+/// The archive `path` was opened from, when it was opened inside another archive.
+pub fn nest_link(path: &Path) -> Option<NestLink> {
+    nest_links().lock().unwrap().get(path).cloned()
+}
+
+/// After `path` (an archive opened inside another one) was changed, puts the new version back into
+/// the archive it came from, and that one into its own, up to the real file on disk. Returns the
+/// outer archives that changed, innermost first. Undo then restores the real file.
+pub fn write_back(ctx: &Ctx, path: &Path) -> OpResult<Vec<PathBuf>> {
+    let label = super::undo::info().map(|s| s.label);
+    let mut changed = Vec::new();
+    let mut cur = path.to_path_buf();
+    while let Some(link) = nest_link(&cur) {
+        super::memarc::materialize(&cur)?;
+        let base = cur.parent().map(Path::to_path_buf).unwrap_or_default();
+        let spec = AddSpec {
+            archive: link.parent.to_string_lossy().into(),
+            format: format_id_for(&link.parent).unwrap_or("7z").into(),
+            level: 3,
+            base_dir: base.to_string_lossy().into(),
+            items: vec![util::file_name_of(&cur)],
+            prefix: super::entry::parent(&link.inner).to_string(),
+            password: link.password.clone().unwrap_or_default(),
+            encrypt_names: link.encrypt_names,
+            store_compressed: true,
+            ..Default::default()
+        };
+        add(ctx, &spec).map_err(|e| OpError::Failed(format!("{} was changed, but it could not be put back into {}: {e}", util::file_name_of(&cur), util::file_name_of(&link.parent))))?;
+        changed.push(link.parent.clone());
+        cur = link.parent;
+    }
+    if let (Some(label), Some(root)) = (label, changed.last()) {
+        super::undo::relabel(&format!("{label} (inside {})", util::file_name_of(root)));
+    }
+    Ok(changed)
+}
+
+/// Opens the archive `inner` (an archive path of a file) found inside `outer`. ZIP and tar archives
+/// up to `memarc::MAX_BYTES` are read into memory and opened from there, leaving nothing on disk;
+/// others are extracted to a temporary folder first. The second value says which way it went.
+pub fn open_nested(ctx: &Ctx, outer: &mut Opened, inner: &str) -> OpResult<(Opened, bool)> {
+    let inner = normalize(inner);
+    let name = super::entry::base(&inner).to_string();
+    let size = outer.index.get(&inner).map_or(u64::MAX, |e| e.size);
+    let streamable = zipfmt::handles(Path::new(&name)) || tarfmt::comp_for(Path::new(&name)).is_some();
+    if streamable && size <= super::memarc::MAX_BYTES {
+        let mut data = None;
+        read_entries(ctx, outer, std::slice::from_ref(&inner), super::memarc::MAX_BYTES, &mut |_, d, _| data = Some(d))?;
+        let data = data.ok_or_else(|| OpError::Failed(format!("{name} could not be read from the archive")))?;
+        let path = super::memarc::virtual_path(&name);
+        super::memarc::register(&path, data);
+        link_nested(outer, &inner, &path);
+        return open(ctx, &path).map(|a| (a, true));
+    }
+    let tmp = extract_temp(ctx, outer, std::slice::from_ref(&inner))?;
+    link_nested(outer, &inner, &tmp.join(&inner));
+    open(ctx, &tmp.join(&inner)).map(|a| (a, false))
+}
+
+fn link_nested(outer: &Opened, inner: &str, path: &Path) {
+    let link = NestLink { parent: outer.path.clone(), inner: inner.to_string(), password: outer.password.clone(), encrypt_names: outer.props.headers_encrypted };
+    nest_links().lock().unwrap().insert(path.to_path_buf(), link);
+}
+
 pub fn extract_temp(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<PathBuf> {
     let dir = util::new_temp_dir("view");
     let r = check_temp_space(&arc.index, sel, &dir).and_then(|_| extract_raw(ctx, arc, sel, &dir));
@@ -1342,6 +1463,7 @@ pub fn join_volumes(ctx: &Ctx, path: &Path) -> OpResult<PathBuf> {
 /// Runs a change to an existing archive: optional .bak backup, then a one-step undo snapshot
 /// that is committed when the change succeeds and dropped when it fails.
 fn modify<T>(path: &Path, label: String, f: impl FnOnce() -> OpResult<T>) -> OpResult<T> {
+    super::memarc::materialize(path)?;
     backup_before_modify(path)?;
     let snap = super::undo::snapshot(path, &label);
     let r = f();
@@ -1360,6 +1482,7 @@ pub fn add(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     if archive.is_relative() {
         archive = Path::new(&s.base_dir).join(archive);
     }
+    super::memarc::materialize(&archive)?;
     // adding to an existing archive is a change that can be undone; creating one is not
     if !archive.is_file() || is_multivolume_name(&archive) {
         return add_inner(ctx, s);

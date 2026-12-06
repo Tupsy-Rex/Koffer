@@ -78,6 +78,10 @@ fn parse_progress(s: &str) -> Option<(u32, String)> {
 
 pub fn run(ctx: &Ctx, exe: &Path, args: &[String], cwd: Option<&Path>) -> OpResult<Run> {
     ctx.checkpoint()?;
+    // an archive held in memory (opened inside another one) has to be a real file for the tool
+    for a in args {
+        super::memarc::materialize(Path::new(a))?;
+    }
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(c) = cwd {

@@ -11,6 +11,7 @@ pub mod tak;
 pub mod compare;
 pub mod hashing;
 pub mod log;
+pub mod memarc;
 pub mod job;
 pub mod ops;
 pub mod search;
