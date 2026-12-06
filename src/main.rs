@@ -39,6 +39,11 @@ fn run_gui(headless: bool) -> i32 {
     a.as_mut().set_application_display_name(&QString::from("Koffer"));
     a.as_mut().set_organization_name(&QString::from("Koffer"));
     bridge::qobject::GuiApplication::set_desktop_file_name(&QString::from("org.koffer.Koffer"));
+    // Launched from Dolphin the only window is the Add or Extract dialog: closing it must not quit
+    // the app while the job it started is still running (Main.qml quits when the job is done).
+    if headless {
+        bridge::qobject::GuiApplication::set_quit_on_last_window_closed(false);
+    }
     if std::env::var_os("QT_QUICK_CONTROLS_STYLE").is_none_or(|s| s.is_empty()) {
         QQuickStyle::set_style(&QString::from("org.kde.desktop"));
     }
