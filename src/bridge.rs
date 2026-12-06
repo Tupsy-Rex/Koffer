@@ -225,6 +225,8 @@ pub mod qobject {
         #[qinvokable]
         fn url_paths(self: &Backend, urls: &QString) -> QString;
         #[qinvokable]
+        fn home_dir(self: &Backend) -> QString;
+        #[qinvokable]
         fn full_paths(self: &Backend, names: &QString) -> QString;
         #[qinvokable]
         fn copy_files(self: Pin<&mut Backend>, names: &QString);
@@ -3170,6 +3172,10 @@ impl qobject::Backend {
         if self.top().is_none() {
             self.rebuild();
         }
+    }
+
+    pub fn home_dir(&self) -> QString {
+        q(std::env::var("HOME").unwrap_or_default())
     }
 
     pub fn url_paths(&self, urls: &QString) -> QString {

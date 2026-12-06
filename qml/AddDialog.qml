@@ -73,6 +73,28 @@ DialogWindow {
         profileBox.currentIndex = 0
     }
 
+    // The add spec for files dropped on the window with a drop profile: {name, profile (a
+    // compression profile's name), dest (folder; "" = `here`)}. Archive named like in the dialog.
+    function dropSpec(dp, paths, here) {
+        formats = JSON.parse(backendRef.formats())
+        loadProfiles()
+        var p = profiles[0]
+        for (var i = 0; i < profiles.length; i++) if (profiles[i].name === dp.profile) p = profiles[i]
+        var d = JSON.parse(backendRef.addDefaults("[]", JSON.stringify(paths)))
+        var f = formatAvailable(p.format) ? p.format : "7z"
+        var info = {}
+        for (i = 0; i < formats.length; i++) if (formats[i].id === f) info = formats[i]
+        var name = d.archive.substring(d.archive.lastIndexOf("/") + 1)
+        var dest = (dp.dest || "").trim() || here
+        if (dest === "~" || dest.startsWith("~/")) dest = backendRef.homeDir() + dest.substring(1)
+        while (dest.length > 1 && dest.endsWith("/")) dest = dest.substring(0, dest.length - 1)
+        return {
+            archive: (dest === "/" ? "" : dest) + "/" + stripKnownExt(name) + info.ext, format: f, level: p.level,
+            dict: p.dict || "", update: p.update || 0, solid: !!p.solid && !!info.solid, testAfter: !!p.testAfter,
+            storeCompressed: p.storeCompressed !== false, baseDir: d.baseDir, items: d.items, prefix: ""
+        }
+    }
+
     function extFor(id) {
         for (var i = 0; i < formats.length; i++) if (formats[i].id === id) return formats[i].ext
         return ""

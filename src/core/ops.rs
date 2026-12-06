@@ -880,6 +880,9 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     if s.items.is_empty() {
         return Err(OpError::Failed("No files to add".into()));
     }
+    if let Some(dir) = archive.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let original_time = std::fs::metadata(&archive).and_then(|m| m.modified()).ok();
     let level = s.level.min(5);
     let excludes = util::split_masks(&s.excludes);

@@ -47,6 +47,9 @@ written in Rust with Qt Quick.
 - 7z and ZIP: photos, videos, music and archives (recognised by name and by content) are
   stored as they are instead of being recompressed, which saves a lot of time for almost no
   size. On by default, one checkbox in the Add dialog, saved in compression profiles.
+- Drop profiles (Settings, Dropping): files dropped on a folder can be packed in one step with
+  a compression profile into a chosen folder, such as "Backup into ~/Archives". A drop can use
+  one profile by default or offer them all in a menu; without profiles it opens the Add dialog.
 - Extract dialog with update and overwrite modes, "Confirm file replace", Smart Extract Here,
   free-space check and safety checks against decompression bombs, path escapes and disguised
   launchers.

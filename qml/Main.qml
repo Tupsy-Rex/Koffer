@@ -84,6 +84,41 @@ ApplicationWindow {
         }
         addDialog.openWith(parseOr(backend.addDefaults(JSON.stringify(names), "[]"), {}))
     }
+    // ---- drop profiles: files dropped on a folder are packed in one step ----
+    property var dropProfiles: []
+    function loadDropProfiles() { dropProfiles = parseOr(backend.settings(), {}).dropProfiles || [] }
+    function dropFiles(paths) {
+        if (paths.length === 0) return
+        loadDropProfiles()
+        var how = parseOr(backend.settings(), {}).dropDefault || ""
+        for (var i = 0; i < dropProfiles.length; i++) if (dropProfiles[i].name === how) return runDropProfile(dropProfiles[i], paths)
+        if (how === "menu" && dropProfiles.length > 0) {
+            dropMenu.paths = paths
+            dropMenu.popup(table)
+        } else addExternal(paths)
+    }
+    function runDropProfile(dp, paths) {
+        backend.startAdd(JSON.stringify(addDialog.dropSpec(dp, paths, backend.location)))
+    }
+    Menu {
+        id: dropMenu
+        property var paths: []
+        Instantiator {
+            model: root.dropProfiles
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.name
+                icon.name: "archive-insert"
+                onTriggered: root.runDropProfile(modelData, dropMenu.paths)
+            }
+            onObjectAdded: (index, object) => dropMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => dropMenu.removeItem(object)
+        }
+        MenuSeparator {}
+        MenuItem { text: qsTr("Add to archive..."); icon.name: "archive-insert"; onTriggered: root.addExternal(dropMenu.paths) }
+        MenuItem { text: qsTr("Cancel"); icon.name: "dialog-cancel" }
+    }
+
     function addExternal(paths) {
         if (paths.length === 0) return
         addDialog.openWith(parseOr(backend.addDefaults("[]", JSON.stringify(paths)), {}))
@@ -658,7 +693,8 @@ ApplicationWindow {
             onFilesDropped: (urls) => {
                 var paths = root.parseOr(backend.urlPaths(JSON.stringify(urls)), [])
                 if (!backend.inArchive && paths.length === 1 && backend.isArchiveName(paths[0])) backend.navigate(paths[0])
-                else root.addExternal(paths)
+                else if (backend.inArchive) root.addExternal(paths)
+                else root.dropFiles(paths)
             }
         }
         // Preview pane (F9) and archive comment
@@ -934,7 +970,7 @@ ApplicationWindow {
             addDialog.openWith(d)
         }
     }
-    SettingsDialog { id: settingsDialog; transientParent: root.ownerWindow; backendRef: backend }
+    SettingsDialog { id: settingsDialog; transientParent: root.ownerWindow; backendRef: backend; addDialogRef: addDialog }
     MessagesDialog { id: messages; transientParent: root.ownerWindow; onClosedForQuit: root.finishHeadless() }
     FavoritesDialog { id: favoritesDialog; transientParent: root.ownerWindow; backendRef: backend; onChanged: root.refreshFavorites() }
     TextPrompt { id: textPrompt; transientParent: root.ownerWindow }
@@ -1438,6 +1474,8 @@ ApplicationWindow {
                     check(amps.length === 0, "Extract dialog labels hide the '&' mnemonic markers: " + amps.join(" | "))
                     settingsDialog.openSettings()
                     check(settingsDialog.visible, "Settings dialog opens")
+                    check(settingsDialog.profileNames.indexOf("Backup") >= 0 && settingsDialog.addDrop("Self-test", "Backup", "~/Archives")
+                          && settingsDialog.dropChoices.length === 3, "Settings adds a drop profile: " + settingsDialog.dropChoices)
                     findDialog.open()
                     check(findDialog.visible, "Find dialog opens")
                     wizard.start()
@@ -1611,6 +1649,24 @@ ApplicationWindow {
                 function () {
                     if (!jobDone) return false
                     check(jobOk, "test job reports no errors " + jobMessage)
+                    // a default drop profile packs dropped files in one step, into its own folder
+                    backend.saveSettings(JSON.stringify({ dropProfiles: [{ name: "Self-test drop", profile: "Fast", dest: dir + "/packed/" }], dropDefault: "Self-test drop" }))
+                    resetJob()
+                    root.dropFiles([dir + "/docs"])
+                    return true
+                },
+                function () {
+                    if (!jobDone || backend.busy) return false
+                    check(jobOk && root.parseOr(jobData, {}).archive === dir + "/packed/docs.tar.zst",
+                          "a default drop profile packs a dropped folder with its compression profile into its folder: " + jobData + " " + jobMessage)
+                    backend.saveSettings(JSON.stringify({ dropDefault: "menu" }))
+                    root.dropFiles([dir + "/docs"])
+                    check(dropMenu.visible && dropMenu.count === 4 && dropMenu.itemAt(0).text === "Self-test drop",
+                          "with \"menu\" a drop offers the drop profiles: " + dropMenu.count)
+                    dropMenu.close()
+                    backend.saveSettings(JSON.stringify({ dropProfiles: [], dropDefault: "" }))
+                    root.dropFiles([dir + "/docs"])
+                    check(addDialog.visible, "without drop profiles a drop opens the Add dialog")
                     closeAll()
                     resetJob()
                     backend.startExtract('["demo.7z"]', JSON.stringify({ dest: "", smart: true, update: 0, overwrite: 2, paths: 0, keepBroken: false, subfolders: false }))
