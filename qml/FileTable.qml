@@ -36,6 +36,11 @@ FocusScope {
     signal expandToggled(string name)
     // room left under the last row for what lies over the list's bottom edge (the status box)
     property int bottomInset: 0
+    // height of the horizontal scrollbar while it shows, so the status box can sit above it
+    readonly property real hBarHeight: {
+        var b = viewMode === "details" ? listHBar : gridHBar
+        return b.size < 1 ? b.height : 0
+    }
     signal filesDropped(var urls)
     // rows dragged inside the open archive and dropped on a folder row (or ".." = one folder up)
     signal moveRequested(var names, string target)
@@ -455,7 +460,7 @@ FocusScope {
             contentWidth: Math.max(width, ft.totalWidth)
             reuseItems: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.horizontal: ScrollBar { id: listHBar; policy: ScrollBar.AsNeeded }
 
             Rectangle {
                 parent: list
@@ -608,7 +613,7 @@ FocusScope {
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.horizontal: ScrollBar { id: gridHBar; policy: ScrollBar.AsNeeded }
 
             Rectangle {
                 parent: grid

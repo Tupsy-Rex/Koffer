@@ -314,7 +314,7 @@ ApplicationWindow {
     // the Wizard starts from the selected files (when browsing folders) and the current folder
     function startWizard() {
         var sel = backend.inArchive ? [] : backend.fullPaths(root.sel()).split("\n").filter(function (p) { return p.length > 0 })
-        wizard.start(sel, backend.inArchive ? "" : backend.location)
+        wizard.start(sel, backend.inArchive ? "" : backend.location, root.parseOr(backend.currentArchive(), {}))
     }
     Action { id: actInfo; text: qsTr("&Info"); icon.name: "documentinfo"; shortcut: "Alt+I"; onTriggered: backend.startInfo(root.sel()) }
     Action { id: actRepair; text: qsTr("&Repair"); icon.name: "tools-report-bug"; shortcut: "Alt+R"; onTriggered: backend.startRepair(root.sel()) }
@@ -517,6 +517,7 @@ ApplicationWindow {
             Menu {
                 title: qsTr("O&ptions")
                 MenuItem { action: actSettings }
+                MenuItem { action: actMenuBar }
                 MenuSeparator {}
                 MenuItem { text: qsTr("Show &hidden files"); checkable: true; checked: backend.showHidden; onTriggered: backend.toggleHidden() }
                 Menu {
@@ -543,6 +544,7 @@ ApplicationWindow {
     }
     readonly property var menuComponents: [fileMenu, commandsMenu, toolsMenu, favoritesMenu, optionsMenu, helpMenu]
     property bool classicMenu: false
+    property real savedWidth: 0 // self-test
     function setClassicMenu(on) {
         root.classicMenu = on
         actMenuBar.checked = on
@@ -763,7 +765,7 @@ ApplicationWindow {
         FileTable {
             id: table
             SplitView.fillWidth: true
-            bottomInset: statusBox.height
+            bottomInset: statusBox.height + table.hBarHeight
             bgAlpha: backend.translucent ? 0.35 : 1
             model: backend
             count: backend.count
@@ -912,6 +914,8 @@ ApplicationWindow {
         z: 10
         anchors.left: parent.left
         anchors.bottom: parent.bottom
+        // above the horizontal scrollbar when the columns are wider than the window
+        anchors.bottomMargin: table.hBarHeight
         width: statusRow.implicitWidth + 16
         height: statusRow.implicitHeight + 12
         color: Qt.rgba(sys.window.r, sys.window.g, sys.window.b, backend.translucent ? 0.85 : 1)
@@ -1056,10 +1060,18 @@ ApplicationWindow {
         id: wizard
         transientParent: root.ownerWindow
         backendRef: backend
-        onExtractArchive: (path) => {
-            backend.navigate(path.substring(0, path.lastIndexOf("/")) || "/")
-            var name = path.substring(path.lastIndexOf("/") + 1)
-            extractDialog.openFor([path], root.parseOr(backend.extractDefaults(JSON.stringify([name])), {}))
+        onExtractArchive: (path, dest) => {
+            // path "": the archive Koffer has open, all of it
+            var names = []
+            if (path) {
+                backend.navigate(path.substring(0, path.lastIndexOf("/")) || "/")
+                names = [path.substring(path.lastIndexOf("/") + 1)]
+            }
+            // the saved choices for existing files and the like, into the folder picked in the wizard
+            var d = root.parseOr(backend.extractDefaults(JSON.stringify(names)), {})
+            var opts = { dest: dest, update: d.update || 0, overwrite: d.overwrite || 0, paths: 0, keepBroken: !!d.keepBroken, openAfter: !!d.openAfter, subfolders: false, whole: !path }
+            root.lastExtract = opts
+            backend.startExtract(JSON.stringify(names), JSON.stringify(opts))
         }
         onCreateArchive: (paths, archive) => {
             var d = root.parseOr(backend.addDefaults("[]", JSON.stringify(paths)), {})
@@ -1489,6 +1501,11 @@ ApplicationWindow {
                     log.push(clickArrow("docs") && table.indexOfName("docs/sub") >= 0)
                     log.push(clickArrow("docs/sub") && table.indexOfName("docs/sub/notes.md") >= 0)
                     log.push(clickArrow("docs") && table.indexOfName("docs/sub") < 0)
+                    // flat view is for archives only: folders on disk still open in place
+                    backend.toggleFlat()
+                    log.push(backend.flatView && clickArrow("docs") && table.indexOfName("docs/sub") >= 0)
+                    log.push(clickArrow("docs") && table.indexOfName("docs/sub") < 0)
+                    backend.toggleFlat()
                     mouse.destroy()
                     check(log.every(function (x) { return x }), "clicking the arrows opens and closes folders in place: " + JSON.stringify(log))
                     if (table.indexOfName("docs/sub") >= 0) backend.toggleExpand("docs")
@@ -1635,9 +1652,12 @@ ApplicationWindow {
                     check(findDialog.visible, "Find dialog opens")
                     wizard.start([dir + "/demo.7z"], dir)
                     check(wizard.visible && wizard.choice === 0, "Wizard opens, set to unpack the selected archive")
-                    wizard.step = 1
                     var wa = selftest.findByName(wizard.contentItem, "wizardArchive"), wi = selftest.findByName(wizard.contentItem, "wizardItems")
+                    var wd = selftest.findByName(wizard.contentItem, "wizardDest")
                     check(wa !== null && wa.text === dir + "/demo.7z" && wizard.problem === "", "its archive field shows the selected archive's path: " + (wa ? wa.text : "none"))
+                    check(wd !== null && wd.visible && wd.text === backend.homeDir() + "/Extracted/demo", "on the same page, it unpacks to ~/Extracted/<archive name>: " + (wd ? wd.text : "none"))
+                    wa.text = dir + "/risky.zip"
+                    check(wd.text === backend.homeDir() + "/Extracted/risky", "the destination follows the archive picked")
                     wizard.choice = 1
                     wi.text = dir + "/docs; " + dir + "/risky.zip"
                     check(wizard.problem === "" && wizard.items().length === 2, "files and folders to pack can be typed, several separated by ';'")
@@ -2091,8 +2111,53 @@ ApplicationWindow {
                     actMenuBar.trigger()
                     check(classicBar.visible && classicBar.count === 6 && !burger.visible && root.parseOr(backend.settings(), {}).classicMenu === true,
                           "Ctrl+M shows the classic menu bar instead, and remembers it")
+                    var opts = classicBar.menuAt(4), back = false
+                    for (var o = 0; o < opts.count; o++) if (opts.itemAt(o) && opts.itemAt(o).action === actMenuBar) back = true
+                    check(opts.title === "O&ptions" && back, "the classic menu bar's Options menu switches back to the menu button")
                     actMenuBar.trigger()
                     check(!classicBar.visible && burger.visible && root.parseOr(backend.settings(), {}).classicMenu === false, "Ctrl+M again goes back to the menu button")
+                    // the Wizard unpacks straight into the folder it shows
+                    wizard.start([dir + "/demo.7z"], dir)
+                    selftest.findByName(wizard.contentItem, "wizardDest").text = dir + "/wizout"
+                    wizard.finish()
+                    check(!wizard.visible, "Extract in the Wizard starts unpacking")
+                    return true
+                },
+                function () {
+                    if (backend.busy || backend.pathKind(dir + "/wizout/docs/readme.txt") === "") return false
+                    check(backend.pathKind(dir + "/wizout/docs/readme.txt") === "file", "the Wizard unpacked demo.7z into the folder it was given")
+                    backend.navigate(dir + "/demo.7z")
+                    return true
+                },
+                function () {
+                    if (backend.busy || !backend.inArchive) return false
+                    backend.navigate(dir + "/demo.7z/docs/sub")
+                    // inside an archive the Wizard takes that archive: no field to fill in
+                    root.startWizard()
+                    var name = selftest.findByName(wizard.contentItem, "wizardArchiveName"), field = selftest.findByName(wizard.contentItem, "wizardArchive")
+                    check(wizard.choice === 0 && wizard.inCurrent && name !== null && name.visible && !field.visible && name.text.indexOf("demo.7z") >= 0,
+                          "inside an archive the Wizard uses it, shown by name: " + (name ? name.text : "none"))
+                    var wd = selftest.findByName(wizard.contentItem, "wizardDest")
+                    check(wd.text === backend.homeDir() + "/Extracted/demo" && wizard.problem === "", "and unpacks it to ~/Extracted/demo: " + wd.text)
+                    wd.text = dir + "/wizout2"
+                    wizard.finish()
+                    return true
+                },
+                function () {
+                    if (backend.busy || backend.pathKind(dir + "/wizout2/docs/readme.txt") === "") return false
+                    check(backend.pathKind(dir + "/wizout2/docs/sub/notes.md") === "file", "the whole archive is unpacked, not just the folder shown")
+                    // a narrow window: the columns need a horizontal scrollbar
+                    root.savedWidth = root.width
+                    root.width = 420
+                    return true
+                },
+                function () {
+                    if (table.hBarHeight === 0 && ++waited < 20) return false
+                    var t = statusBox.mapToItem(table, 0, 0)
+                    check(table.hBarHeight > 0 && t.y + statusBox.height <= table.height - table.hBarHeight + 0.5,
+                          "the status box sits above the horizontal scrollbar, not on it")
+                    root.width = root.savedWidth
+                    backend.navigate(dir)
                     return true
                 }
             ]

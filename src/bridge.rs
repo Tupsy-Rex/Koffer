@@ -268,6 +268,12 @@ pub mod qobject {
         fn trash_paths(self: Pin<&mut Backend>, paths: &QString);
         #[qinvokable]
         fn url_paths(self: &Backend, urls: &QString) -> QString;
+        /// The archive shown now, for the Wizard: {"path", "name"}, or {} when browsing folders.
+        #[qinvokable]
+        fn current_archive(self: &Backend) -> QString;
+        /// Where the Wizard unpacks an archive by default: ~/Extracted/<archive name without extension>.
+        #[qinvokable]
+        fn wizard_extract_dest(self: &Backend, archive: &QString) -> QString;
         /// "dir", "file" or "" (missing) for a typed path ("~" and file:// URLs allowed).
         #[qinvokable]
         fn path_kind(self: &Backend, path: &QString) -> QString;
@@ -1199,7 +1205,9 @@ impl qobject::Backend {
             st.tree_arcs.clear();
             st.expand_loc = location.clone();
         }
-        if !flat && filter.is_empty() && !self.rust().st.expanded.is_empty() {
+        // flat view only applies inside archives; folders on disk still open in place
+        let flat_here = flat && self.top().is_some();
+        if !flat_here && filter.is_empty() && !self.rust().st.expanded.is_empty() {
             let expanded = self.rust().st.expanded.clone();
             let list = |rel: &str| -> Vec<Row> {
                 match self.top() {
@@ -2229,6 +2237,9 @@ impl qobject::Backend {
                 // whole archive, next to the real archive file (nested archives: the current folder)
                 let real = if arc.path.starts_with(util::temp_root()) { self.rust().st.fs_dir.join(arc.name()) } else { arc.path.clone() };
                 o.dest = ops::smart_dest(&arc.index, &real).to_string_lossy().to_string();
+                (String::new(), Vec::new())
+            } else if raw["whole"].as_bool().unwrap_or(false) {
+                // the whole archive, whichever of its folders is shown (the Wizard)
                 (String::new(), Vec::new())
             } else {
                 (lv.dir.clone(), names.iter().map(|n| self.arc_path_of(n)).collect())
@@ -3451,6 +3462,20 @@ impl qobject::Backend {
     pub fn url_paths(&self, urls: &QString) -> QString {
         let v: Vec<String> = names_of(urls).iter().map(|u| expand(u).to_string_lossy().to_string()).collect();
         q(serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn current_archive(&self) -> QString {
+        match self.top() {
+            Some(lv) => q(json!({"path": lv.arc.path.to_string_lossy(), "name": util::file_name_of(Path::new(&lv.display))}).to_string()),
+            None => q("{}"),
+        }
+    }
+
+    pub fn wizard_extract_dest(&self, archive: &QString) -> QString {
+        let path = expand(&archive.to_string());
+        let stem = util::strip_archive_ext(&util::file_name_of(&path));
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Extracted");
+        q(if stem.is_empty() { home } else { home.join(stem) }.to_string_lossy())
     }
 
     pub fn path_kind(&self, path: &QString) -> QString {
