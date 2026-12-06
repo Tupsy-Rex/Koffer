@@ -328,6 +328,8 @@ DialogWindow {
             ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                // the list can hold thousands of lines: do not let it set the window's minimum height
+                Layout.preferredHeight: 120
                 TextArea { id: filesArea; font.family: "monospace"; wrapMode: Text.NoWrap }
             }
             RowLayout {
