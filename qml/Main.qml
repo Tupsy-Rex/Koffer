@@ -1270,6 +1270,13 @@ ApplicationWindow {
             for (var i = 0; i < kids.length; i++) strayAmpersands(kids[i], out)
             return out
         }
+        function findByName(item, name) {
+            if (!item) return null
+            if (item.objectName === name) return item
+            var kids = item.children || []
+            for (var i = 0; i < kids.length; i++) { var f = findByName(kids[i], name); if (f) return f }
+            return null
+        }
         function resetJob() { jobDone = false; jobOk = false; jobMessage = "" }
         function closeAll() {
             var wins = [jobsWindow, addDialog, extractDialog, settingsDialog, findDialog, wizard, favoritesDialog, messages, textPrompt, replaceDialog, passwordDialog, progressWin, infoDialog]
@@ -1492,6 +1499,14 @@ ApplicationWindow {
                     check(passwordDialog.visible, "Password dialog opens")
                     progressWin.open()
                     check(progressWin.visible, "Progress window opens")
+                    progressWin.setGraph(true)
+                    progressWin.history = { points: [[0, 0], [0.5, 4e6], [1, 8e6], [1.5, 6e6], [6, 5e6], [6.5, 5e6]], now: 7 }
+                    var legend = findByName(progressWin.contentItem, "graphLegend")
+                    check(findByName(progressWin.contentItem, "speedGraph").visible && progressWin.peak === 8e6 && legend && /^Peak .*Average /.test(legend.text),
+                          "the progress window shows a speed graph with peak and average: " + (legend ? legend.text : "no legend"))
+                    amps = strayAmpersands(progressWin.contentItem)
+                    check(amps.length === 0, "Progress window labels hide the '&' mnemonic markers: " + amps.join(" | "))
+                    progressWin.setGraph(false)
                     closeAll()
                     var ed = root.parseOr(backend.extractDefaults('["readme.txt"]'), {})
                     ed.dest = dir + "/docs"

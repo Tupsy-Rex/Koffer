@@ -50,6 +50,8 @@ written in Rust with Qt Quick.
 - Drop profiles (Settings, Dropping): files dropped on a folder can be packed in one step with
   a compression profile into a chosen folder, such as "Backup into ~/Archives". A drop can use
   one profile by default or offer them all in a menu; without profiles it opens the Add dialog.
+- The progress window can show a speed graph ("Speed graph" under the numbers, remembered):
+  speed over the whole job with peak and average, and gaps where it paused or stalled.
 - Extract dialog with update and overwrite modes, "Confirm file replace", Smart Extract Here,
   free-space check and safety checks against decompression bombs, path escapes and disguised
   launchers.

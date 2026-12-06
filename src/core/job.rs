@@ -89,7 +89,15 @@ struct MeterState {
     /// Byte total for work that reports only percentages (7-Zip): bytes = total * pct / 100.
     estimate_total: u64,
     samples: std::collections::VecDeque<(Instant, u64)>,
+    /// Speed over the whole job for the graph: (seconds since the first sample, bytes per second).
+    history: Vec<(f32, f32)>,
+    started: Option<Instant>,
+    /// Seconds between history points; doubles whenever the history is thinned out.
+    step: f32,
 }
+
+/// The speed history keeps at most this many points; older ones are thinned out to half.
+const HISTORY_MAX: usize = 600;
 
 /// Speed is averaged over this window: long enough to be steady, short enough to follow changes.
 const WINDOW: Duration = Duration::from_secs(4);
@@ -117,6 +125,27 @@ impl Meter {
         while s.samples.len() > 2 && s.samples.front().is_some_and(|&(t, _)| now.duration_since(t) > WINDOW) {
             s.samples.pop_front();
         }
+        let start = *s.started.get_or_insert(now);
+        let t = now.duration_since(start).as_secs_f32();
+        let step = if s.step > 0.0 { s.step } else { 0.5 };
+        if s.history.last().is_none_or(|&(last, _)| t - last >= step) {
+            let speed = rate_of(&s, now).map_or(0.0, |r| r.bytes_per_sec as f32);
+            s.history.push((t, speed));
+            if s.history.len() > HISTORY_MAX {
+                s.history = s.history.iter().step_by(2).copied().collect();
+                s.step = step * 2.0;
+            }
+        }
+    }
+
+    /// The speed over the job so far, oldest first: (seconds since it started, bytes per second).
+    pub fn history(&self) -> Vec<(f32, f32)> {
+        self.state.lock().unwrap().history.clone()
+    }
+
+    /// Seconds since the first progress of the job, if there was any.
+    pub fn elapsed(&self) -> Option<f32> {
+        self.state.lock().unwrap().started.map(|t| t.elapsed().as_secs_f32())
     }
 
     /// Sets the byte total used to turn percentages into bytes, unless one is set already.
@@ -144,19 +173,22 @@ impl Meter {
     }
 
     fn rate_at(&self, now: Instant) -> Option<Rate> {
-        let s = self.state.lock().unwrap();
-        let (&(t0, d0), &(t1, d1)) = (s.samples.front()?, s.samples.back()?);
-        if now.duration_since(t1) > GAP * 2 {
-            return None; // stalled: no honest speed to show
-        }
-        let span = t1.duration_since(t0);
-        if span < MIN_SPAN || d1 <= d0 {
-            return None;
-        }
-        let bytes_per_sec = (d1 - d0) as f64 / span.as_secs_f64();
-        let eta_secs = (s.total > s.done).then(|| ((s.total - s.done) as f64 / bytes_per_sec).ceil() as u64);
-        Some(Rate { bytes_per_sec, eta_secs })
+        rate_of(&self.state.lock().unwrap(), now)
     }
+}
+
+fn rate_of(s: &MeterState, now: Instant) -> Option<Rate> {
+    let (&(t0, d0), &(t1, d1)) = (s.samples.front()?, s.samples.back()?);
+    if now.duration_since(t1) > GAP * 2 {
+        return None; // stalled: no honest speed to show
+    }
+    let span = t1.duration_since(t0);
+    if span < MIN_SPAN || d1 <= d0 {
+        return None;
+    }
+    let bytes_per_sec = (d1 - d0) as f64 / span.as_secs_f64();
+    let eta_secs = (s.total > s.done).then(|| ((s.total - s.done) as f64 / bytes_per_sec).ceil() as u64);
+    Some(Rate { bytes_per_sec, eta_secs })
 }
 
 type ProgressFn = Box<dyn Fn(u32, &str) + Send + Sync>;
@@ -304,6 +336,29 @@ mod tests {
         for &(ms, done) in points {
             m.record_at(t0 + Duration::from_millis(ms), done, total);
         }
+    }
+
+    #[test]
+    fn keeps_a_speed_history_for_the_graph() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        // 10 MB/s for 5 s, a 3 s stall, then 2 MB/s
+        let mut pts: Vec<(u64, u64)> = (0..=50).map(|i| (i * 100, i * MB)).collect();
+        pts.extend((0..=20).map(|i| (8000 + i * 100, 50 * MB + i * MB / 5)));
+        feed(&m, t0, &pts, 100 * MB);
+        let h = m.history();
+        assert!(h.windows(2).all(|w| w[1].0 - w[0].0 >= 0.49), "points at least half a second apart: {h:?}");
+        let at = |t: f32| h.iter().find(|p| p.0 >= t).unwrap().1 as f64 / MB as f64;
+        assert!((at(3.0) - 10.0).abs() < 0.5, "{h:?}");
+        assert_eq!(at(8.0), 0.0, "right after the stall there is no speed yet: {h:?}");
+        assert!((at(9.5) - 2.0).abs() < 0.3, "{h:?}");
+        assert!(!h.iter().any(|p| p.0 > 5.1 && p.0 < 7.9), "no points during the stall: {h:?}");
+        // a long job is thinned out instead of growing without end
+        let long = Meter::default();
+        feed(&long, t0, &(0..=4000u64).map(|i| (i * 500, i * MB)).collect::<Vec<_>>(), 5000 * MB);
+        let h = long.history();
+        assert!(h.len() <= HISTORY_MAX && h.len() > HISTORY_MAX / 4, "{}", h.len());
+        assert!(h.last().unwrap().0 > 1900.0);
     }
 
     #[test]

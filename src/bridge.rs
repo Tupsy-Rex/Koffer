@@ -227,6 +227,8 @@ pub mod qobject {
         #[qinvokable]
         fn home_dir(self: &Backend) -> QString;
         #[qinvokable]
+        fn job_speed_history(self: &Backend) -> QString;
+        #[qinvokable]
         fn full_paths(self: &Backend, names: &QString) -> QString;
         #[qinvokable]
         fn copy_files(self: Pin<&mut Backend>, names: &QString);
@@ -3172,6 +3174,16 @@ impl qobject::Backend {
         if self.top().is_none() {
             self.rebuild();
         }
+    }
+
+    /// Speed over time of the job the progress window shows, for its graph:
+    /// {"points": [[seconds, bytes per second], ...], "now": seconds since it started}.
+    pub fn job_speed_history(&self) -> QString {
+        let st = &self.rust().st;
+        let job = self.focus_id().and_then(|id| st.jobs.iter().find(|j| j.id == id));
+        let (points, now) = job.map_or((vec![], 0.0), |j| (j.meter.history(), j.meter.elapsed().unwrap_or(0.0)));
+        let points: Vec<[f32; 2]> = points.into_iter().map(|(t, v)| [t, v]).collect();
+        q(json!({"points": points, "now": now}).to_string())
     }
 
     pub fn home_dir(&self) -> QString {
