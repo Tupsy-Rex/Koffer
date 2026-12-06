@@ -84,6 +84,52 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 
 ---
 
+# Roadmap 3
+
+Ideas from an early master plan, checked against the code: these are the parts not covered by Roadmaps 1 and 2. Breadcrumbs (6.5) and Flatpak (7.5) from that plan were already listed above.
+
+Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more.
+
+## Phase 8: See what is happening
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 8.1 | **Live throughput:** show MB/s and time left in the progress window and the Plasma job, for extract, add, test and convert. | Today you see percent done but not how fast it goes or how long it will take. | S |
+| 8.2 | **Throughput graph:** an expandable speed-over-time graph in the progress window (like the file copy dialog in other desktops). | Shows at a glance whether the disk or the CPU is the bottleneck, and when it stalls. | M |
+| 8.3 | **Collision preview before extracting:** the Extract dialog lists how many files would be overwritten, merged or skipped (with the list one click away), before anything is written. | Today conflicts appear one by one in the Replace dialog during extraction. | M |
+
+## Phase 9: Smarter packing
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 9.1 | **Auto-store already compressed files:** detect media and archives (jpg, png, mp4, mkv, mp3, zip, 7z, …, by content as well as extension) and store them without recompressing, in formats that allow per-file methods (ZIP, 7z). Option in compression profiles. | Recompressing them wastes minutes and saves almost nothing. | M |
+| 9.2 | **Drop profiles:** saved rules such as "dropped on the window with Ctrl → pack as tar.zst with the Backup profile to ~/Archives". Pick one from a menu when dropping, or set a default. | One drag instead of a drag plus a dialog for the things you do every day. | M |
+| 9.3 | **Select a whole folder subtree** in the tree (with all its contents), for extract, test, delete and checksums. | Working on one folder of a big archive without selecting files by hand. | S |
+
+## Phase 10: Inside archives
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 10.1 | **Move by drag inside an archive:** drag files or folders onto another folder in the same archive to move them (a rename of their paths), with undo (6.6). | Reorganizing an archive without extracting and repacking it. | M |
+| 10.2 | **Nested archive peeking without temp files:** list and preview an archive inside an archive by streaming it from the outer one (ZIP and tar first). Builds on 5.3 streaming previews. | Opening `backup.zip/photos.tar.zst` is instant and leaves nothing on disk. | L |
+
+## Phase 11: Show it
+
+| # | Item | Why | Effort |
+|---|---|---|---|
+| 11.1 | **Screenshots and a short demo in the README** (and the AppStream metadata), made from the UI self-test so they stay current. | People decide in seconds whether to try an app. Needed before publishing (see Roadmap 2 progress). | S |
+
+## Suggested order for Roadmap 3
+
+1. **Quick and visible:** 8.1 throughput, 9.3 subtree selection, 11.1 screenshots.
+2. **Safer extracting:** 8.3 collision preview.
+3. **Packing:** 9.1 auto-store, 9.2 drop profiles.
+4. **Bigger:** 8.2 graph, 10.1 move by drag, then 10.2 after 5.3 lands.
+
+Not taken from the plan: splitting the code into a Cargo workspace (`core` / `engine` / `cli` crates). Worth doing only if the engine is published as a library.
+
+---
+
 ## Phase 0: Foundations (do first)
 
 These make everything after them cheaper and safer.
