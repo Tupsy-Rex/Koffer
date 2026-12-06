@@ -39,7 +39,7 @@ pub fn hash_file(ctx: &Ctx, path: &Path, name: &str, done: &mut u64, total: u64)
         b3.update(&buf[..n]);
         size += n as u64;
         *done += n as u64;
-        ctx.progress((*done * 100 / total.max(1)) as u32, name);
+        ctx.progress_bytes(*done, total, name);
     }
     Ok(Sums {
         name: name.to_string(),

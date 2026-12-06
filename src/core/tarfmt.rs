@@ -75,7 +75,7 @@ impl<R: Read> Read for Counting<'_, R> {
         let r = self.inner.read(buf)?;
         let n = self.n.fetch_add(r as u64, Ordering::Relaxed) + r as u64;
         if let Some(w) = &self.watch {
-            w.ctx.progress((n * 100 / w.total.max(1)) as u32, &w.name.borrow());
+            w.ctx.progress_bytes(n, w.total, &w.name.borrow());
         }
         Ok(r)
     }
@@ -171,7 +171,7 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
             continue;
         }
         name.borrow_mut().clone_from(&p);
-        ctx.progress((counter.load(Ordering::Relaxed) * 100 / total) as u32, &p);
+        ctx.progress_bytes(counter.load(Ordering::Relaxed), total, &p);
         match e.unpack_in(dest) {
             Ok(true) => {}
             Ok(false) => ctx.msg(format!("Skipped unsafe path: {p}")),
@@ -203,7 +203,7 @@ pub fn test(ctx: &Ctx, path: &Path, sel: &[String]) -> OpResult<()> {
             continue;
         }
         name.borrow_mut().clone_from(&p);
-        ctx.progress((counter.load(Ordering::Relaxed) * 100 / total) as u32, &p);
+        ctx.progress_bytes(counter.load(Ordering::Relaxed), total, &p);
         if let Err(x) = io::copy(&mut e, &mut io::sink()) {
             ctx.msg(format!("{p}: {x}"));
         }
@@ -334,7 +334,7 @@ impl<R: Read> Read for Progress<'_, R> {
         }
         let n = self.inner.read(buf)?;
         *self.done += n as u64;
-        self.ctx.progress((*self.done * 100 / self.total.max(1)) as u32, self.name);
+        self.ctx.progress_bytes(*self.done, self.total, self.name);
         Ok(n)
     }
 }

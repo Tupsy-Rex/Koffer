@@ -107,7 +107,7 @@ fn walk(ctx: &Ctx, path: &Path, sel: &[String], dest: Option<&Path>) -> Result<u
         if name.is_empty() || !selected(&name, sel) {
             continue;
         }
-        ctx.progress((done * 100 / total.max(1)) as u32, &name);
+        ctx.progress_bytes(done, total, &name);
         let target = match dest {
             None => None,
             Some(d) => match f.enclosed_name() {
@@ -157,7 +157,7 @@ fn walk(ctx: &Ctx, path: &Path, sel: &[String], dest: Option<&Path>) -> Result<u
                 Ok(n) => {
                     out.write_all(&buf[..n]).map_err(|e| Ok(e.into()))?;
                     done += n as u64;
-                    ctx.progress((done * 100 / total.max(1)) as u32, &name);
+                    ctx.progress_bytes(done, total, &name);
                 }
                 Err(e) => {
                     ctx.msg(format!("{name}: {e}"));

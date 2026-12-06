@@ -264,6 +264,7 @@ pub fn extract_raw(ctx: &Ctx, arc: &mut Opened, sel: &[String], dest: &Path) -> 
             let exe = seven()?.to_path_buf();
             let list = if sel.is_empty() { None } else { Some(write_list(sel)?) };
             let needs = arc.index.under(sel).any(|e| e.encrypted);
+            ctx.estimate_bytes(arc.index.under(sel).map(|e| e.size).sum());
             let archive = arc.path.to_string_lossy().to_string();
             let r = run_with_password(ctx, arc, needs, |pw| {
                 let mut a = vec!["x".to_string(), "-y".into(), "-aoa".into(), "-spd".into(), format!("-o{}", dest.display())];
@@ -577,6 +578,7 @@ pub fn test(ctx: &Ctx, arc: &mut Opened, sel: &[String]) -> OpResult<bool> {
         _ => {
             let exe = seven()?.to_path_buf();
             let needs = arc.index.under(sel).any(|e| e.encrypted);
+            ctx.estimate_bytes(arc.index.under(sel).map(|e| e.size).sum());
             let archive = arc.path.to_string_lossy().to_string();
             let list = if sel.is_empty() {
                 None
@@ -661,6 +663,15 @@ fn stage_prefix(base: &Path, items: &[String], prefix: &str) -> OpResult<(PathBu
     Ok((stage, out))
 }
 
+/// Total size of the files under `p` (not following symlinks).
+fn tree_bytes(p: &Path) -> u64 {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(p).map(|d| d.flatten().map(|e| tree_bytes(&e.path())).sum()).unwrap_or(0),
+        Ok(m) if m.is_file() => m.len(),
+        _ => 0,
+    }
+}
+
 fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     let base = PathBuf::from(&s.base_dir);
     let mut archive = PathBuf::from(&s.archive);
@@ -676,6 +687,8 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
     let volume = util::parse_volume(&s.volume);
     let pw = Some(s.password.clone()).filter(|p| !p.is_empty());
     let fmt = if archive.exists() { format_id_for(&archive).unwrap_or(s.format.as_str()).to_string() } else { s.format.clone() };
+    // 7-Zip and RAR report only percentages: these bytes turn them into a speed
+    ctx.estimate_bytes(s.items.iter().map(|i| tree_bytes(&base.join(i))).sum());
     match fmt.as_str() {
         "sfx" => write_sfx(ctx, &archive, &base, &s.items, &s.prefix, level, &excludes)?,
         "tar" | "tar.gz" | "tar.bz2" | "tar.xz" | "tar.zst" => {
@@ -1081,7 +1094,7 @@ pub fn join_volumes(ctx: &Ctx, path: &Path) -> OpResult<PathBuf> {
                 }
                 w.write_all(&buf[..n])?;
                 done += n as u64;
-                ctx.progress((done * 100 / total.max(1)) as u32, &util::file_name_of(p));
+                ctx.progress_bytes(done, total, &util::file_name_of(p));
             }
         }
         w.flush()?;

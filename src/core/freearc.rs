@@ -348,7 +348,7 @@ pub fn extract(ctx: &Ctx, path: &Path, dest: &Path, sel: &[String]) -> OpResult<
             let start = base;
             let mut prog = |pos: u64, p: &Path| {
                 let shown = p.strip_prefix(dest).map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
-                ctx.progress(((start + pos.min(*stop_at)) * 100 / grand) as u32, &shown);
+                ctx.progress_bytes(start + pos.min(*stop_at), grand, &shown);
             };
             let mut solid = arcpipe::Solid::new(ctx, files, *stop_at, &mut prog);
             arcpipe::decode_block(stages, f.take(b.packed), block_total, &mut solid)?;

@@ -61,8 +61,14 @@ Window {
             Label { text: qsTr("Remaining time") }
             Label {
                 Layout.alignment: Qt.AlignRight
-                text: win.backendRef.progress > 0 && win.backendRef.progress < 100 ? win.fmt(Math.round(win.elapsed * (100 - win.backendRef.progress) / win.backendRef.progress)) : "--:--:--"
+                // measured speed when there is one, else extrapolated from the percentage so far
+                text: win.backendRef.paused || win.backendRef.progress >= 100 ? "--:--:--"
+                    : win.backendRef.jobEta >= 0 ? win.fmt(win.backendRef.jobEta)
+                    : win.backendRef.progress > 0 ? win.fmt(Math.round(win.elapsed * (100 - win.backendRef.progress) / win.backendRef.progress))
+                    : "--:--:--"
             }
+            Label { text: qsTr("Speed") }
+            Label { text: win.backendRef.jobSpeed !== "" ? win.backendRef.jobSpeed : "--"; Layout.alignment: Qt.AlignRight }
             Label { text: qsTr("Processed") }
             Label { text: win.backendRef.progress + "%"; Layout.alignment: Qt.AlignRight }
         }

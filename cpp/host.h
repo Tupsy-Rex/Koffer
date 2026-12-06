@@ -20,6 +20,7 @@ bool notify(rust::Str summary, rust::Str body, rust::Str icon, rust::Str url);
 rust::String jobview_start(rust::Str title, rust::Str icon, uint64_t id, rust::Fn<void(uint64_t, int32_t)> handler);
 // Percent, current file, and time spent / left (empty when unknown), shown under "Details".
 void jobview_update(rust::Str path, uint32_t percent, rust::Str file, rust::Str time);
+void jobview_speed(rust::Str path, uint64_t bytesPerSecond);
 // True when Plasma's job tracker (the notification with a progress bar) is running.
 bool jobview_available();
 void jobview_suspend(rust::Str path, bool suspended);

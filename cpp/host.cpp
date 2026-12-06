@@ -201,6 +201,13 @@ void jobview_update(rust::Str path, uint32_t percent, rust::Str file, rust::Str 
     }
 }
 
+void jobview_speed(rust::Str path, uint64_t bytesPerSecond)
+{
+    QDBusMessage m = jobCall(path, "setSpeed");
+    m << qulonglong(bytesPerSecond);
+    QDBusConnection::sessionBus().send(m);
+}
+
 bool jobview_available()
 {
     QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();

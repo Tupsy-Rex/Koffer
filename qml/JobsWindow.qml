@@ -61,7 +61,8 @@ Window {
                             spacing: 2
                             Label { text: modelData.title; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
                             Label {
-                                text: modelData.state === "queued" ? qsTr("Waiting") : (modelData.file || qsTr("Working..."))
+                                text: modelData.state === "queued" ? qsTr("Waiting")
+                                    : (modelData.speed ? modelData.speed + " · " : "") + (modelData.file || qsTr("Working..."))
                                 opacity: 0.7
                                 elide: Text.ElideMiddle
                                 Layout.fillWidth: true

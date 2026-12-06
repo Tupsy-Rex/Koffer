@@ -119,6 +119,10 @@ Effort as before: **S** = an evening, **M** = a few days, **L** = a week or more
 |---|---|---|---|
 | 11.1 | **Screenshots and a short demo in the README** (and the AppStream metadata), made from the UI self-test so they stay current. | People decide in seconds whether to try an app. Needed before publishing (see Roadmap 2 progress). | S |
 
+## Roadmap 3 progress
+
+- ✅ **8.1 live throughput:** MB/s and time left from a speed meter in the job context; shown in the progress window, Jobs list, Plasma job (`setSpeed`) and CLI. 7-Zip and RAR jobs, which report only percentages, are turned into bytes with the entry or input sizes.
+
 ## Suggested order for Roadmap 3
 
 1. **Quick and visible:** 8.1 throughput, 9.3 subtree selection, 11.1 screenshots.

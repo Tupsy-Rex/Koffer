@@ -67,6 +67,98 @@ impl From<std::io::Error> for OpError {
 
 pub type OpResult<T> = Result<T, OpError>;
 
+/// How fast a job moves bytes, measured over the last few seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rate {
+    pub bytes_per_sec: f64,
+    /// Seconds left at the current speed, when the total is known.
+    pub eta_secs: Option<u64>,
+}
+
+/// Measures throughput from (bytes done, bytes total) samples. Shared between the worker thread
+/// that feeds it and the UI that reads it.
+#[derive(Default)]
+pub struct Meter {
+    state: Mutex<MeterState>,
+}
+
+#[derive(Default)]
+struct MeterState {
+    done: u64,
+    total: u64,
+    /// Byte total for work that reports only percentages (7-Zip): bytes = total * pct / 100.
+    estimate_total: u64,
+    samples: std::collections::VecDeque<(Instant, u64)>,
+}
+
+/// Speed is averaged over this window: long enough to be steady, short enough to follow changes.
+const WINDOW: Duration = Duration::from_secs(4);
+/// A gap this long between samples means the job paused or stalled: start measuring afresh.
+const GAP: Duration = Duration::from_millis(1500);
+const MIN_SPAN: Duration = Duration::from_millis(500);
+
+impl Meter {
+    pub fn record(&self, done: u64, total: u64) {
+        self.record_at(Instant::now(), done, total);
+    }
+
+    fn record_at(&self, now: Instant, done: u64, total: u64) {
+        let mut s = self.state.lock().unwrap();
+        // a new pass (7-Zip retrying with a password, or test-after-add) starts below the last value
+        if done < s.done || s.samples.back().is_some_and(|&(t, _)| now.duration_since(t) > GAP) {
+            s.samples.clear();
+        }
+        s.done = done;
+        s.total = total;
+        if s.samples.back().is_some_and(|&(t, _)| now.duration_since(t) < Duration::from_millis(100)) {
+            return;
+        }
+        s.samples.push_back((now, done));
+        while s.samples.len() > 2 && s.samples.front().is_some_and(|&(t, _)| now.duration_since(t) > WINDOW) {
+            s.samples.pop_front();
+        }
+    }
+
+    /// Sets the byte total used to turn percentages into bytes, unless one is set already.
+    pub fn set_estimate_total(&self, total: u64) {
+        let mut s = self.state.lock().unwrap();
+        if s.estimate_total == 0 {
+            s.estimate_total = total;
+        }
+    }
+
+    fn record_percent(&self, pct: u32) {
+        let total = self.state.lock().unwrap().estimate_total;
+        if total > 0 {
+            self.record(total * u64::from(pct.min(100)) / 100, total);
+        }
+    }
+
+    /// Forgets the samples, e.g. while paused, so the pause does not count as slow progress.
+    pub fn reset(&self) {
+        self.state.lock().unwrap().samples.clear();
+    }
+
+    pub fn rate(&self) -> Option<Rate> {
+        self.rate_at(Instant::now())
+    }
+
+    fn rate_at(&self, now: Instant) -> Option<Rate> {
+        let s = self.state.lock().unwrap();
+        let (&(t0, d0), &(t1, d1)) = (s.samples.front()?, s.samples.back()?);
+        if now.duration_since(t1) > GAP * 2 {
+            return None; // stalled: no honest speed to show
+        }
+        let span = t1.duration_since(t0);
+        if span < MIN_SPAN || d1 <= d0 {
+            return None;
+        }
+        let bytes_per_sec = (d1 - d0) as f64 / span.as_secs_f64();
+        let eta_secs = (s.total > s.done).then(|| ((s.total - s.done) as f64 / bytes_per_sec).ceil() as u64);
+        Some(Rate { bytes_per_sec, eta_secs })
+    }
+}
+
 type ProgressFn = Box<dyn Fn(u32, &str) + Send + Sync>;
 type PasswordFn = Box<dyn Fn(&str, bool) -> Option<String> + Send + Sync>;
 type ConflictFn = Box<dyn Fn(&Conflict) -> (Choice, Option<String>) + Send + Sync>;
@@ -76,6 +168,7 @@ pub struct Ctx {
     pub cancel: Arc<AtomicBool>,
     pub paused: Arc<AtomicBool>,
     pub background: Arc<AtomicBool>,
+    pub meter: Arc<Meter>,
     progress_fn: ProgressFn,
     password_fn: PasswordFn,
     conflict_fn: ConflictFn,
@@ -90,6 +183,7 @@ impl Ctx {
             cancel: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
             background: Arc::new(AtomicBool::new(false)),
+            meter: Arc::default(),
             progress_fn,
             password_fn,
             conflict_fn,
@@ -104,7 +198,32 @@ impl Ctx {
         Ctx::new(Box::new(|_, _| {}), Box::new(|_, _| None), Box::new(move |_| (answer, None)))
     }
 
+    /// Uses `meter` instead of a fresh one, so the caller can read the speed from its progress callback.
+    pub fn with_meter(mut self, meter: Arc<Meter>) -> Ctx {
+        self.meter = meter;
+        self
+    }
+
+    /// Progress of work measured in bytes: feeds the speed meter and reports the percentage.
+    pub fn progress_bytes(&self, done: u64, total: u64, file: &str) {
+        self.meter.record(done, total);
+        self.report((done.min(total) * 100 / total.max(1)) as u32, file);
+    }
+
+    /// Progress as a percentage only. When a byte total was set with `estimate_bytes`, the speed
+    /// meter is fed from it.
     pub fn progress(&self, pct: u32, file: &str) {
+        self.meter.record_percent(pct);
+        self.report(pct, file);
+    }
+
+    /// The total bytes behind the percentages of the work about to run (e.g. 7-Zip), for the speed
+    /// display. Ignored when a total was given already.
+    pub fn estimate_bytes(&self, total: u64) {
+        self.meter.set_estimate_total(total);
+    }
+
+    fn report(&self, pct: u32, file: &str) {
         let pct = pct.min(100);
         let mut last = self.last.lock().unwrap();
         if pct != last.0 || last.1.elapsed() > Duration::from_millis(80) {
@@ -120,8 +239,11 @@ impl Ctx {
 
     /// Blocks while paused. Errors if the job was cancelled.
     pub fn checkpoint(&self) -> OpResult<()> {
-        while self.paused.load(Ordering::Relaxed) && !self.cancelled() {
-            std::thread::sleep(Duration::from_millis(100));
+        if self.paused.load(Ordering::Relaxed) {
+            while self.paused.load(Ordering::Relaxed) && !self.cancelled() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            self.meter.reset();
         }
         if self.cancelled() {
             Err(OpError::Cancelled)
@@ -158,5 +280,81 @@ impl Ctx {
 
     pub fn messages(&self) -> Vec<String> {
         self.messages.lock().unwrap().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MB: u64 = 1 << 20;
+
+    fn feed(m: &Meter, t0: Instant, points: &[(u64, u64)], total: u64) {
+        for &(ms, done) in points {
+            m.record_at(t0 + Duration::from_millis(ms), done, total);
+        }
+    }
+
+    #[test]
+    fn steady_speed_and_time_left() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        // 10 MB/s for 2 s, out of 100 MB
+        feed(&m, t0, &(0..=20).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 100 * MB);
+        let r = m.rate_at(t0 + Duration::from_millis(2000)).unwrap();
+        assert!((r.bytes_per_sec / MB as f64 - 10.0).abs() < 0.01, "{r:?}");
+        assert_eq!(r.eta_secs, Some(8));
+    }
+
+    #[test]
+    fn needs_half_a_second_before_showing_a_speed() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &[(0, 0), (200, MB), (400, 2 * MB)], 10 * MB);
+        assert_eq!(m.rate_at(t0 + Duration::from_millis(400)), None);
+    }
+
+    #[test]
+    fn follows_the_recent_speed_not_the_average() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        // 1 MB/s for 10 s, then 20 MB/s for 5 s
+        let mut pts: Vec<(u64, u64)> = (0..=100).map(|i| (i * 100, i * MB / 10)).collect();
+        pts.extend((1..=50).map(|i| (10_000 + i * 100, 10 * MB + i * 2 * MB)));
+        feed(&m, t0, &pts, 1000 * MB);
+        let r = m.rate_at(t0 + Duration::from_millis(15_000)).unwrap();
+        assert!((r.bytes_per_sec / MB as f64 - 20.0).abs() < 0.5, "{r:?}");
+    }
+
+    #[test]
+    fn a_pause_does_not_count_as_slow() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &(0..=10).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 100 * MB);
+        // nothing for 10 s while paused: no speed shown
+        assert_eq!(m.rate_at(t0 + Duration::from_secs(11)), None);
+        // after resuming, the speed comes from the new samples only
+        feed(&m, t0, &(0..=10).map(|i| (11_000 + i * 100, 10 * MB + i * MB)).collect::<Vec<_>>(), 100 * MB);
+        let r = m.rate_at(t0 + Duration::from_millis(12_000)).unwrap();
+        assert!((r.bytes_per_sec / MB as f64 - 10.0).abs() < 0.01, "{r:?}");
+    }
+
+    #[test]
+    fn percentages_become_bytes_with_an_estimated_total() {
+        let ctx = Ctx::silent(Choice::Yes);
+        ctx.estimate_bytes(200 * MB);
+        ctx.estimate_bytes(1); // a second estimate does not replace the first
+        ctx.progress(25, "a");
+        let s = ctx.meter.state.lock().unwrap();
+        assert_eq!((s.done, s.total), (50 * MB, 200 * MB));
+    }
+
+    #[test]
+    fn a_new_pass_starts_measuring_afresh() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &(0..=10).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 10 * MB);
+        feed(&m, t0, &[(1100, 0)], 10 * MB);
+        assert_eq!(m.state.lock().unwrap().samples.len(), 1);
     }
 }

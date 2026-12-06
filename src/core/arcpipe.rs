@@ -479,7 +479,7 @@ pub fn check_md5(ctx: &Ctx, part: &Path) -> OpResult<()> {
         }
         h.update(&buf[..n]);
         done += n as u64;
-        ctx.progress((done * 100 / total) as u32, &format!("Checking {name}"));
+        ctx.progress_bytes(done, total, &format!("Checking {name}"));
     }
     if h.hex() != want {
         return Err(OpError::Failed(format!(

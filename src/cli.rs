@@ -2,13 +2,13 @@
 //! Progress goes to stderr (only on a terminal), results to stdout.
 //! Exit codes: 0 success, 1 problems found (test), 2 failure, 3 cancelled / password missing.
 
-use crate::core::job::{Choice, Ctx, OpError};
+use crate::core::job::{Choice, Ctx, Meter, OpError};
 use crate::core::ops::{self, AddSpec, ExtractOpts};
 use crate::core::util;
 use serde_json::json;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const COMMANDS: [&str; 5] = ["a", "x", "l", "t", "d"];
 
@@ -93,13 +93,16 @@ fn read_password_tty(prompt: &str) -> Option<String> {
 
 fn make_ctx(o: &Opts) -> Ctx {
     let show = !o.quiet && std::io::stderr().is_terminal();
+    let meter = Arc::new(Meter::default());
+    let m = meter.clone();
     let given = Mutex::new(o.password.clone());
     let interactive = std::io::stdin().is_terminal();
     Ctx::new(
         Box::new(move |pct, file| {
             if show {
                 let name: String = file.chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
-                eprint!("\r\x1b[K{pct:3}% {name}");
+                let speed = m.rate().map(|r| format!(" {:>11}", format!("{}/s", util::human(r.bytes_per_sec as u64)))).unwrap_or_default();
+                eprint!("\r\x1b[K{pct:3}%{speed} {name}");
             }
         }),
         Box::new(move |archive, wrong| {
@@ -118,6 +121,7 @@ fn make_ctx(o: &Opts) -> Ctx {
         }),
         Box::new(|_| (Choice::No, None)),
     )
+    .with_meter(meter)
 }
 
 fn fail(e: OpError) -> i32 {

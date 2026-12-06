@@ -18,6 +18,8 @@ written in Rust with Qt Quick.
 - Progress lives in Plasma's job notification: percent, current file, time spent and left, and
   working Pause/Resume/Cancel buttons; the separate progress window only appears without it.
   Pause and Cancel now also act in the middle of one huge file in .tar archives.
+- Live speed: the progress window, the Jobs list, Plasma's job notification and the `koffer`
+  command line show MB/s, and time left now comes from the measured speed of the last seconds.
 - Universal opener: disk images (ISO, IMG, DMG, VHD, VMDK, QCOW2, WIM), installers and packages
   (MSI, DEB, RPM, APK, AppX, MSIX) open like archives; programs, Office files, EPUBs, comics and
   AppImages can be opened inside with Ctrl+PgDn or the tree arrow, and extracted from.

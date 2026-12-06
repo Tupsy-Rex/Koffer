@@ -26,6 +26,7 @@ pub mod qobject {
         fn notify(summary: &str, body: &str, icon: &str, url: &str) -> bool;
         fn jobview_start(title: &str, icon: &str, id: u64, handler: fn(id: u64, action: i32)) -> String;
         fn jobview_update(path: &str, percent: u32, file: &str, time: &str);
+        fn jobview_speed(path: &str, bytes_per_second: u64);
         fn jobview_available() -> bool;
         fn jobview_suspend(path: &str, suspended: bool);
         fn jobview_finish(path: &str, error: &str);
@@ -55,6 +56,8 @@ pub mod qobject {
         #[qproperty(QString, job_title)]
         #[qproperty(QString, job_heading)]
         #[qproperty(QString, job_file)]
+        #[qproperty(QString, job_speed)]
+        #[qproperty(i32, job_eta)]
         #[qproperty(bool, paused)]
         #[qproperty(bool, has_password)]
         #[qproperty(i32, sort_column)]
@@ -292,7 +295,7 @@ use crate::core::entry::{self, Index};
 use crate::core::compare::{self, Side};
 use crate::core::hashing;
 use crate::core::search;
-use crate::core::job::{Choice, Conflict, Ctx, OpError};
+use crate::core::job::{Choice, Conflict, Ctx, Meter, OpError, Rate};
 use crate::core::ops::{self, AddSpec, ExtractOpts, Opened};
 use crate::core::util;
 use core::pin::Pin;
@@ -377,6 +380,7 @@ struct JobSlot {
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
     background: Arc<AtomicBool>,
+    meter: Arc<Meter>,
     started: std::time::Instant,
     view: Option<String>,
     tray_off: bool,
@@ -516,6 +520,8 @@ pub struct BackendRust {
     job_title: QString,
     job_heading: QString,
     job_file: QString,
+    job_speed: QString,
+    job_eta: i32,
     paused: bool,
     has_password: bool,
     sort_column: i32,
@@ -549,6 +555,8 @@ impl Default for BackendRust {
             job_title: QString::default(),
             job_heading: QString::default(),
             job_file: QString::default(),
+            job_speed: QString::default(),
+            job_eta: -1,
             paused: false,
             has_password: false,
             sort_column: 0,
@@ -663,6 +671,22 @@ fn tray_button(id: u64, action: i32) {
 }
 
 /// 125 -> "2:05", 3725 -> "1:02:05"
+/// "52.3 MB/s"
+fn speed_text(r: Rate) -> String {
+    format!("{}/s", util::human(r.bytes_per_sec as u64))
+}
+
+impl JobSlot {
+    /// Current speed, none while paused.
+    fn rate(&self) -> Option<Rate> {
+        if self.paused {
+            None
+        } else {
+            self.meter.rate()
+        }
+    }
+}
+
 fn clock(secs: u64) -> String {
     if secs >= 3600 {
         format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
@@ -1252,6 +1276,7 @@ impl qobject::Backend {
             cancel: ctx.cancel.clone(),
             pause: ctx.paused.clone(),
             background: ctx.background.clone(),
+            meter: ctx.meter.clone(),
             started: std::time::Instant::now(),
             view: None,
             tray_off: false,
@@ -1281,20 +1306,25 @@ impl qobject::Backend {
     fn update_focus(mut self: Pin<&mut Self>) {
         let focus = self.focus_id();
         let st = &self.rust().st;
-        let (title, heading, file, progress, paused) = match focus.and_then(|id| st.jobs.iter().find(|j| j.id == id)) {
-            Some(j) => (j.title.clone(), j.heading.clone(), j.file.clone(), j.progress as i32, j.paused),
-            None => (String::new(), String::new(), String::new(), 0, false),
+        let (title, heading, file, progress, paused, rate) = match focus.and_then(|id| st.jobs.iter().find(|j| j.id == id)) {
+            Some(j) => (j.title.clone(), j.heading.clone(), j.file.clone(), j.progress as i32, j.paused, j.rate()),
+            None => (String::new(), String::new(), String::new(), 0, false, None),
         };
         let mut list: Vec<Value> = st
             .jobs
             .iter()
-            .map(|j| json!({"id": j.id, "title": j.title, "file": j.file, "progress": j.progress, "state": if j.paused { "paused" } else { "running" }, "heavy": j.heavy}))
+            .map(|j| {
+                json!({"id": j.id, "title": j.title, "file": j.file, "progress": j.progress, "speed": j.rate().map(speed_text).unwrap_or_default(),
+                       "state": if j.paused { "paused" } else { "running" }, "heavy": j.heavy})
+            })
             .collect();
         list.extend(st.queue.iter().map(|p| json!({"id": p.id, "title": p.title, "file": "", "progress": 0, "state": "queued", "heavy": HEAVY.contains(&p.kind.as_str())})));
         let busy = !st.jobs.is_empty();
         self.as_mut().set_job_title(q(&title));
         self.as_mut().set_job_heading(q(&heading));
         self.as_mut().set_job_file(q(&file));
+        self.as_mut().set_job_speed(q(rate.map(speed_text).unwrap_or_default()));
+        self.as_mut().set_job_eta(rate.and_then(|r| r.eta_secs).map_or(-1, |s| s.min(i32::MAX as u64) as i32));
         self.as_mut().set_progress(progress);
         self.as_mut().set_paused(paused);
         self.as_mut().set_jobs(q(Value::Array(list).to_string()));
@@ -1333,10 +1363,14 @@ impl qobject::Backend {
             // "0:02 spent, about 0:31 left", like the progress window
             let spent = j.started.elapsed().as_secs();
             let mut time = format!("{} spent", clock(spent));
+            let rate = j.rate();
             if (1..100).contains(&pct) && !j.paused {
-                time += &format!(", about {} left", clock(spent * u64::from(100 - pct) / u64::from(pct)));
+                let left = rate.and_then(|r| r.eta_secs).unwrap_or(spent * u64::from(100 - pct) / u64::from(pct));
+                time += &format!(", about {} left", clock(left));
             }
             qobject::jobview_update(view, pct, file, &time);
+            // Plasma shows the speed next to the progress; 0 hides it while paused or stalled
+            qobject::jobview_speed(view, rate.filter(|_| !j.paused).map_or(0, |r| r.bytes_per_sec as u64));
         }
         *TRAY_THREAD.lock().unwrap() = Some(self.qt_thread());
     }
@@ -1357,6 +1391,8 @@ impl qobject::Backend {
         for (id, pct, file) in jobs {
             self.as_mut().tray_update(id, pct, &file);
         }
+        // the speed goes away when a job stalls, even if it reports nothing new
+        self.as_mut().update_focus();
     }
 
     /// A button in a job notification: 0 cancel, 1 pause, 2 resume.
