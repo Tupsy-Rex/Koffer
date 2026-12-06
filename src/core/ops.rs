@@ -4,6 +4,7 @@
 use super::entry::{is_under, normalize, Index, Props};
 use super::job::{Choice, Conflict, Ctx, OpError, OpResult};
 use super::sevenzip::{self, common_args, pw_arg, Run};
+use super::rarfmt;
 use super::tarfmt::{self, Comp};
 use super::freearc;
 use super::util;
@@ -52,7 +53,8 @@ pub fn formats() -> Vec<Format> {
     };
     let has_rar = util::rar().is_some();
     vec![
-        Format { available: has_rar, password: true, encrypt_names: true, solid: true, volumes: true, dict: true, recovery: true, lock: true, ..f("rar", "RAR", ".rar") },
+        // without the `rar` tool the built-in writer (Rawr) can still make new archives
+        Format { password: true, encrypt_names: true, solid: true, volumes: has_rar, dict: has_rar, recovery: has_rar, lock: has_rar, ..f("rar", "RAR", ".rar") },
         Format { password: true, encrypt_names: true, solid: true, volumes: true, dict: true, ..f("7z", "7Z", ".7z") },
         Format { password: true, volumes: true, ..f("zip", "ZIP", ".zip") },
         f("tar", "TAR", ".tar"),
@@ -1034,6 +1036,22 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
                     deletes: vec![],
                     renames: vec![],
                     update: s.update,
+                    excludes,
+                },
+            )?;
+        }
+        "rar" if util::rar().is_none() => {
+            rarfmt::write(
+                ctx,
+                &rarfmt::WriteSpec {
+                    archive: archive.clone(),
+                    level,
+                    solid: s.solid,
+                    password: pw.clone(),
+                    encrypt_names: s.encrypt_names,
+                    base_dir: base.clone(),
+                    items: s.items.clone(),
+                    prefix: s.prefix.clone(),
                     excludes,
                 },
             )?;

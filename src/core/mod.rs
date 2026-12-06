@@ -16,6 +16,7 @@ pub mod job;
 pub mod ops;
 pub mod search;
 pub mod sevenzip;
+pub mod rarfmt;
 pub mod tarfmt;
 pub mod undo;
 pub mod util;

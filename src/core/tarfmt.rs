@@ -317,13 +317,13 @@ impl Enc {
     }
 }
 
-struct DiskItem {
-    name: String,
-    path: PathBuf,
-    md: std::fs::Metadata,
+pub(super) struct DiskItem {
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) md: std::fs::Metadata,
 }
 
-fn walk(ctx: &Ctx, path: &Path, name: String, rel: &str, excludes: &[String], out: &mut Vec<DiskItem>) -> OpResult<()> {
+pub(super) fn walk(ctx: &Ctx, path: &Path, name: String, rel: &str, excludes: &[String], out: &mut Vec<DiskItem>) -> OpResult<()> {
     ctx.checkpoint()?;
     let md = std::fs::symlink_metadata(path)?;
     let fname = util::file_name_of(path);

@@ -82,6 +82,27 @@ fn roundtrip_targz() { roundtrip("tar.gz", "t.tar.gz"); }
 fn roundtrip_tarzst() { roundtrip("tar.zst", "t.tar.zst"); }
 
 #[test]
+fn rar_created_without_the_rar_tool() {
+    // new archives come from the built-in Rawr writer when `rar` is missing (and from `rar` otherwise)
+    for (name, pw) in [("t.rar", ""), ("p.rar", "s3cret")] {
+        let d = fixture();
+        let arc = add(&d, name, "rar", &["a.txt", "sub", "-dash.txt"], "", pw);
+        let pw = pw.to_string();
+        let answers = std::sync::Mutex::new(vec![pw.clone()]);
+        let ctx = Ctx::new(Box::new(|_, _| {}), Box::new(move |_, _| answers.lock().unwrap().first().cloned()), Box::new(|_| (Choice::Yes, None)));
+        let mut o = ops::open(&ctx, &arc).unwrap();
+        assert!(o.index.get("sub/b.txt").is_some(), "{name}: {:?}", o.index.entries);
+        assert!(o.index.get("-dash.txt").is_some());
+        let out = d.join("out");
+        let opts = ExtractOpts { dest: out.to_string_lossy().into(), update: 0, overwrite: 1, paths: 1, keep_broken: false, safety: false };
+        ops::extract(&ctx, &mut o, &[], "", &opts).unwrap();
+        assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
+        assert_eq!(fs::read_to_string(out.join("sub/b.txt")).unwrap(), "world");
+        assert!(ops::test(&ctx, &mut o, &[]).unwrap(), "{name}: test");
+    }
+}
+
+#[test]
 fn password_flow() {
     let d = fixture();
     let arc = add(&d, "p.7z", "7z", &["a.txt"], "", "s3cret");
