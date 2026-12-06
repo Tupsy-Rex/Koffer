@@ -49,6 +49,10 @@ pub mod qobject {
         #[Self = "GuiApplication"]
         #[rust_name = "set_desktop_file_name"]
         fn setDesktopFileName(name: &QString);
+        /// Whether the app quits when its last window closes (headless runs end themselves).
+        #[Self = "GuiApplication"]
+        #[rust_name = "set_quit_on_last_window_closed"]
+        fn setQuitOnLastWindowClosed(quit: bool);
         #[Self = "CoreApplication"]
         #[rust_name = "install_translator"]
         unsafe fn installTranslator(translator: *mut QTranslator) -> bool;
