@@ -3,8 +3,7 @@
 Goal: archiving always **feels fast** and **never looks frozen**. Real throughput, honest ETA, per-stage status.
 Owner's complaint: "I don't see archiving progress" (big RAR from Dolphin).
 
-> Note: `src/core/rarfmt.rs` is not in this checkout yet (Rawr not integrated). The plan below targets the
-> `rar-writer` crate (`Writer`, `compress.rs`) and the future `rarfmt.rs` glue.
+> Note: `src/core/rarfmt.rs` lives on branch `rawr-rar-fallback` (read there; not in main yet). Checked against it, see section 2b.
 
 ## 1. What exists (read)
 
@@ -20,6 +19,14 @@ Owner's complaint: "I don't see archiving progress" (big RAR from Dolphin).
 - `add_file_reader` for non-store reads the whole file first (`read_to_end`): the "Reading" stage is silent too.
 - The only `progress` call is between files, so one big file = 0% for a minute.
 - Headless (Dolphin): no window (350 ms delay, tray covers it), Plasma notification sits at 0%, speed 0 -> looks dead.
+
+## 2b. Checked against `rarfmt.rs` (branch `rawr-rar-fallback`)
+
+- `write()` loops files; per file `add_file_reader(name, File, &entry)`, then `ctx.progress_bytes(done += len)` **after** the file. So progress = between files only, as suspected.
+- `ctx.checkpoint()` only between files: Cancel/Pause also wait for the current file.
+- `total` is already summed from the `walk` scan: good, no extra pass needed.
+- Hook: build `Arc<rawr::Progress>`, put it in `Options`, spawn a scoped ticker thread in `write()` that reads it every 100-250 ms -> `ctx.progress_bytes(p.done, total, name)` and `ctx.checkpoint()` -> sets `p.cancel` / `p.pause`. Stage comes from `p.stage`. About 25 lines in `rarfmt.rs`.
+- Incompressible big files (store method): `add_file_reader` copies in 256 KB steps, so the same counters can be bumped there cheaply.
 
 ## 3. Design
 
