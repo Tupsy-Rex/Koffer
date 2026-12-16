@@ -578,6 +578,8 @@ pub struct State {
     temps: Vec<TempWatch>,
     settings: Value,
     preview_gen: Arc<AtomicU64>,
+    /// set when a newer preview is asked for, so the older one stops reading
+    preview_cancel: Arc<AtomicBool>,
     thumb_gen: Arc<AtomicU64>,
     /// bumped for every extraction preview asked for; older answers are dropped
     plan_gen: Arc<AtomicU64>,
@@ -3035,6 +3037,10 @@ impl qobject::Backend {
     pub fn request_preview(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
         let gen = self.rust().st.preview_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = std::mem::take(&mut self.as_mut().st().preview_cancel);
+        cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.as_mut().st().preview_cancel = cancel.clone();
         let Some(row) = self.row(&name).cloned() else {
             self.as_mut().preview_ready(q("{}"));
             return;
@@ -3068,7 +3074,8 @@ impl qobject::Backend {
         // images are shown whole, text needs only its start
         let limit = if image_mime(&inner).is_some() { mini.index.get(&inner).map_or(0, |e| e.size) } else { PREVIEW_TEXT };
         std::thread::spawn(move || {
-            let ctx = Ctx::silent(Choice::No);
+            let mut ctx = Ctx::silent(Choice::No);
+            ctx.cancel = cancel;
             let mut got = None;
             let r = ops::read_entries(&ctx, &mut mini, std::slice::from_ref(&inner), limit, &mut |_, data, size| got = Some((data, size)));
             match (r, got) {

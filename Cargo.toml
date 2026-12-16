@@ -32,7 +32,7 @@ cxx-qt-lib-extras = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm"] }
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 # Clean-room RAR5 writer; local path until Rawr is published
-rawr = { path = "../rar-writer" }
+rawr = { path = "/home/tupsy/src-koffer/rar-writer" }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

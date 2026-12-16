@@ -123,14 +123,27 @@ pub fn list_with(ctx: Option<&Ctx>, path: &Path) -> OpResult<Vec<Entry>> {
     let mut ar = tar::Archive::new(open_reader(path, comp, Arc::default(), watch)?);
     let cancelled = |x: io::Error| if ctx.map(|c| c.cancelled()).unwrap_or(false) { OpError::Cancelled } else { err(x) };
     let mut out = Vec::new();
+    // listing decodes the whole archive anyway: keep the heads of files for instant previews
+    let mut heads = ctx.map(|_| super::headcache::Collector::new());
     for e in ar.entries().map_err(cancelled)? {
-        let e = e.map_err(cancelled)?;
+        let mut e = e.map_err(cancelled)?;
         let h = e.header();
         let kind = h.entry_type();
         if matches!(kind, tar::EntryType::XGlobalHeader | tar::EntryType::XHeader) {
             continue;
         }
         let p = e.path().map_err(err)?.to_string_lossy().to_string();
+        if let (Some(c), true) = (heads.as_mut(), kind.is_file()) {
+            let size = e.size();
+            let n = c.want(&p, size);
+            if n > 0 {
+                let mut data = Vec::with_capacity(n as usize);
+                if io::Read::read_to_end(&mut io::Read::take(&mut e, n), &mut data).is_ok() && data.len() as u64 == n {
+                    c.add(&p, data, size);
+                }
+            }
+        }
+        let h = e.header();
         out.push(Entry {
             path: p,
             is_dir: kind.is_dir(),
@@ -144,6 +157,9 @@ pub fn list_with(ctx: Option<&Ctx>, path: &Path) -> OpResult<Vec<Entry>> {
             synthetic: false,
             unsafe_path: false,
         });
+    }
+    if let Some(c) = heads {
+        c.finish(path);
     }
     Ok(out)
 }
