@@ -217,7 +217,7 @@ DialogWindow {
                                     enabled: modelData.available
                                     onClicked: dlg.setFormat(modelData.id)
                                     ToolTip.visible: hovered && !modelData.available
-                                    ToolTip.text: qsTr("Install the 'rar' command line tool to create RAR archives")
+                                    ToolTip.text: qsTr("This format is not available")
                                 }
                             }
                         }

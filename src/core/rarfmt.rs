@@ -101,7 +101,7 @@ fn method_for(level: usize) -> Method {
 pub fn write(ctx: &Ctx, spec: &WriteSpec) -> OpResult<()> {
     if spec.archive.exists() {
         return Err(OpError::Failed(
-            "Changing an existing RAR archive needs the 'rar' command line tool, which is not installed.".into(),
+            "Koffer can create new RAR archives but cannot change existing ones.".into(),
         ));
     }
     let prefix = normalize(&spec.prefix);

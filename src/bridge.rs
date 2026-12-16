@@ -2108,7 +2108,6 @@ impl qobject::Backend {
         let external = names_of(external);
         let s = &self.rust().st.settings;
         let fmt = s["defaultFormat"].as_str().unwrap_or("7z").to_string();
-        let fmt = if fmt == "rar" && util::rar().is_none() { "7z".to_string() } else { fmt };
         let ext = ops::formats().into_iter().find(|f| f.id == fmt).map(|f| f.ext).unwrap_or(".7z");
         let level = s["defaultLevel"].as_u64().unwrap_or(3);
         // adding into the open archive

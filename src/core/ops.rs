@@ -17,7 +17,6 @@ use std::sync::{Mutex, OnceLock};
 pub enum Tool {
     SevenZip,
     Tar,
-    Rar,
     None,
 }
 
@@ -51,10 +50,9 @@ pub fn formats() -> Vec<Format> {
         recovery: false,
         lock: false,
     };
-    let has_rar = util::rar().is_some();
     vec![
-        // without the `rar` tool the built-in writer (Rawr) can still make new archives
-        Format { password: true, encrypt_names: true, solid: true, volumes: has_rar, dict: has_rar, recovery: has_rar, lock: has_rar, ..f("rar", "RAR", ".rar") },
+        // new RAR archives come from the built-in Rawr writer (clean-room, open source)
+        Format { password: true, encrypt_names: true, solid: true, ..f("rar", "RAR", ".rar") },
         Format { password: true, encrypt_names: true, solid: true, volumes: true, dict: true, ..f("7z", "7Z", ".7z") },
         Format { password: true, volumes: true, ..f("zip", "ZIP", ".zip") },
         f("tar", "TAR", ".tar"),
@@ -108,7 +106,6 @@ pub fn writer_for(path: &Path) -> Tool {
     }
     match format_id_for(path) {
         Some("7z") | Some("zip") => Tool::SevenZip,
-        Some("rar") if util::rar().is_some() => Tool::Rar,
         Some("rar") => Tool::None,
         Some(_) => Tool::Tar,
         None => Tool::None,
@@ -117,10 +114,6 @@ pub fn writer_for(path: &Path) -> Tool {
 
 fn seven() -> OpResult<&'static Path> {
     util::seven_zip().ok_or_else(|| OpError::Failed("7-Zip (7z) is not installed. Install the 7zip package.".into()))
-}
-
-fn rar_exe() -> OpResult<&'static Path> {
-    util::rar().ok_or_else(|| OpError::Failed("The 'rar' command line tool is required for this operation but is not installed.".into()))
 }
 
 static DEFAULT_PW: Mutex<Option<String>> = Mutex::new(None);
@@ -1040,7 +1033,7 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
                 },
             )?;
         }
-        "rar" if util::rar().is_none() => {
+        "rar" => {
             rarfmt::write(
                 ctx,
                 &rarfmt::WriteSpec {
@@ -1055,51 +1048,6 @@ fn add_inner(ctx: &Ctx, s: &AddSpec) -> OpResult<()> {
                     excludes,
                 },
             )?;
-        }
-        "rar" => {
-            let exe = rar_exe()?;
-            let mut a = vec!["a".to_string(), format!("-m{level}"), "-r".into(), "-y".into(), "-idc".into()];
-            if !s.dict.is_empty() {
-                a.push(format!("-md{}", s.dict.to_lowercase().replace(' ', "").replace("kb", "k").replace("mb", "m").replace("gb", "g")));
-            }
-            if s.solid {
-                a.push("-s".into());
-            }
-            if s.recovery {
-                a.push("-rr3%".into());
-            }
-            if s.lock {
-                a.push("-k".into());
-            }
-            if let Some(p) = &pw {
-                a.push(if s.encrypt_names { format!("-hp{p}") } else { format!("-p{p}") });
-            }
-            if volume > 0 {
-                a.push(format!("-v{volume}b"));
-            }
-            for x in &excludes {
-                a.push(format!("-x{x}"));
-            }
-            let prefix = normalize(&s.prefix);
-            if !prefix.is_empty() {
-                a.push(format!("-ap{prefix}"));
-            }
-            match s.update {
-                1 => a.push("-u".into()),
-                2 => a.push("-f".into()),
-                3 => a.push("-as".into()),
-                _ => {}
-            }
-            a.push("--".into());
-            a.push(archive.to_string_lossy().to_string());
-            a.extend(s.items.iter().cloned());
-            let r = sevenzip::run(ctx, exe, &a, Some(&base))?;
-            for e in &r.errors {
-                ctx.msg(e.clone());
-            }
-            if !r.ok() {
-                return Err(OpError::Failed(r.error_text("Archiving failed")));
-            }
         }
         "7z" | "zip" => {
             let exe = seven()?;
@@ -1324,7 +1272,6 @@ fn write_sfx(ctx: &Ctx, archive: &Path, base: &Path, items: &[String], prefix: &
 pub fn comment_supported(path: &Path) -> bool {
     match format_id_for(path) {
         Some("zip") => !is_multivolume_name(path),
-        Some("rar") => util::rar().is_some() && !is_multivolume_name(path),
         _ => false,
     }
 }
@@ -1349,8 +1296,8 @@ fn zip_eocd(f: &mut std::fs::File) -> OpResult<(u64, u64)> {
     Err(OpError::Failed("This does not look like a ZIP archive (no end of central directory found).".into()))
 }
 
-/// Sets (or clears, with "") the archive comment. ZIP is edited in place; RAR uses `rar c`.
-fn set_comment_inner(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
+/// Sets (or clears, with "") the archive comment. Only ZIP archives can carry one, edited in place.
+fn set_comment_inner(_ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
     match format_id_for(path) {
         Some("zip") => {
             use std::io::{Seek, SeekFrom, Write};
@@ -1367,18 +1314,7 @@ fn set_comment_inner(ctx: &Ctx, path: &Path, comment: &str) -> OpResult<()> {
             f.sync_all()?;
             Ok(())
         }
-        Some("rar") => {
-            let exe = rar_exe()?;
-            let file = util::new_temp_dir("comment").join("comment.txt");
-            std::fs::write(&file, comment)?;
-            let a = vec!["c".to_string(), "-y".into(), format!("-z{}", file.display()), "--".into(), path.to_string_lossy().to_string()];
-            let r = sevenzip::run(ctx, exe, &a, None)?;
-            if !r.ok() {
-                return Err(OpError::Failed(r.error_text("Setting the comment failed")));
-            }
-            Ok(())
-        }
-        _ => Err(OpError::Failed("This archive format cannot store a comment. ZIP and RAR archives can.".into())),
+        _ => Err(OpError::Failed("This archive format cannot store a comment. ZIP archives can.".into())),
     }
 }
 
@@ -1578,7 +1514,7 @@ fn entry_name(p: &str) -> String {
 
 fn not_modifiable(arc: &Opened) -> OpError {
     let why = if format_id_for(&arc.path) == Some("rar") {
-        "RAR archives can only be modified when the 'rar' command line tool is installed."
+        "RAR archives cannot be changed yet: Koffer can create new RAR archives, but not edit existing ones."
     } else {
         "This archive type cannot be modified."
     };
@@ -1621,24 +1557,6 @@ fn delete_inner(ctx: &Ctx, arc: &mut Opened, paths: &[String]) -> OpResult<()> {
                 a.push(format!("@{}", list.display()));
                 (exe.clone(), a, None)
             })?;
-            if !r.ok() {
-                return Err(OpError::Failed(r.error_text("Delete failed")));
-            }
-            Ok(())
-        }
-        Tool::Rar => {
-            let exe = rar_exe()?;
-            let mut a = vec!["d".to_string(), "-y".into(), "-idc".into()];
-            a.extend(arc.password.as_ref().map(|p| format!("-p{p}")));
-            a.push("--".into());
-            a.push(arc.path.to_string_lossy().to_string());
-            for p in paths {
-                a.push(p.clone());
-                if arc.index.is_dir(p) {
-                    a.push(format!("{p}/*"));
-                }
-            }
-            let r = sevenzip::run(ctx, exe, &a, None)?;
             if !r.ok() {
                 return Err(OpError::Failed(r.error_text("Delete failed")));
             }
@@ -1702,22 +1620,6 @@ fn rename_inner(ctx: &Ctx, arc: &mut Opened, pairs: &[(String, String)]) -> OpRe
             }
             Ok(())
         }
-        Tool::Rar => {
-            let exe = rar_exe()?;
-            let mut a = vec!["rn".to_string(), "-y".into(), "-idc".into()];
-            a.extend(arc.password.as_ref().map(|p| format!("-p{p}")));
-            a.push("--".into());
-            a.push(arc.path.to_string_lossy().to_string());
-            for (from, to) in pairs {
-                a.push(from.clone());
-                a.push(to.clone());
-            }
-            let r = sevenzip::run(ctx, exe, &a, None)?;
-            if !r.ok() {
-                return Err(OpError::Failed(r.error_text("Rename failed")));
-            }
-            Ok(())
-        }
         Tool::None => Err(not_modifiable(arc)),
     }
 }
@@ -1745,8 +1647,7 @@ pub fn protect(ctx: &Ctx, path: &Path, redundancy: u32) -> OpResult<PathBuf> {
     Ok(par2_index(path))
 }
 
-/// Repairs an archive: with its PAR2 recovery files when present (any format), otherwise RAR's
-/// own recovery record through the rar tool. RAR writes "rebuilt.<name>" / "fixed.<name>".
+/// Repairs an archive with its PAR2 recovery files (any format).
 pub fn repair(ctx: &Ctx, path: &Path) -> OpResult<String> {
     let index = par2_index(path);
     if index.exists() {
@@ -1759,17 +1660,7 @@ pub fn repair(ctx: &Ctx, path: &Path) -> OpResult<String> {
         }
         return Ok(r.text);
     }
-    if format_id_for(path) != Some("rar") {
-        return Err(OpError::Failed("No recovery files found for this archive. Use Tools > Protect with recovery files (PAR2) first.".into()));
-    }
-    let exe = rar_exe()?;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let a = vec!["r".to_string(), "-y".into(), "--".into(), path.to_string_lossy().to_string()];
-    let r = sevenzip::run(ctx, exe, &a, Some(dir))?;
-    if !r.ok() {
-        return Err(OpError::Failed(r.error_text("Repair failed")));
-    }
-    Ok(r.text)
+    Err(OpError::Failed("No recovery files found for this archive. Use Tools > Protect with recovery files (PAR2) first.".into()))
 }
 
 /// Archive-internal search used by Find: names matching `masks` under `dir`.

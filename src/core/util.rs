@@ -72,11 +72,6 @@ pub fn seven_zip() -> Option<&'static Path> {
     P.get_or_init(|| ["7z", "7zz", "7za"].iter().find_map(|n| which(n))).as_deref()
 }
 
-pub fn rar() -> Option<&'static Path> {
-    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
-    P.get_or_init(|| which("rar")).as_deref()
-}
-
 pub fn par2() -> Option<&'static Path> {
     static P: OnceLock<Option<PathBuf>> = OnceLock::new();
     P.get_or_init(|| which("par2")).as_deref()

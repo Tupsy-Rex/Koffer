@@ -29,7 +29,7 @@ A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayl
 | Format | Open / extract / test | Create / add / delete / rename |
 |---|---|---|
 | 7z, zip | yes (7-Zip) | yes (7-Zip) |
-| rar | yes (7-Zip) | only when the `rar` CLI is installed |
+| rar | yes (7-Zip) | create new archives only, with the built-in open-source Rawr writer (no `rar` tool needed) |
 | tar, tar.gz, tar.bz2, tar.xz, tar.zst | yes (pure Rust) | yes (pure Rust) |
 | iso, cab, wim, cpio, arj, lzh, deb, rpm… | yes (7-Zip) | no |
 

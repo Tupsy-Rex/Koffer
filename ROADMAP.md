@@ -229,6 +229,6 @@ These make everything after them cheaper and safer.
 
 ## Known limits today
 
-- RAR creation, repair and lock need the proprietary `rar` CLI.
+- RAR: only new archives can be created (built-in Rawr writer). Editing existing RARs, RAR recovery records, locking and split volumes are not available, because they would need the proprietary `rar` tool.
 - File search stops at 5,000 results, and the viewer shows only the first 4 MB of a file.
 - The file list is rebuilt as JSON on every change (see 0.1).
