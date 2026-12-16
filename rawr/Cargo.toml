@@ -1,0 +1,25 @@
+[package]
+name = "rawr"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room RAR5 archive writer (stage 1: store mode)"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["rar", "rar5", "archive"]
+categories = ["compression", "filesystem"]
+
+[lib]
+name = "rawr"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rawr"
+path = "src/main.rs"
+
+[dependencies]
+aes = "0.8"
+cbc = "0.1"
+getrandom = "0.2"
+hmac = "0.12"
+pbkdf2 = "0.12"
+sha2 = "0.10"
