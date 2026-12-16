@@ -807,7 +807,7 @@ impl JobSlot {
         if self.paused {
             None
         } else {
-            self.meter.rate()
+            self.meter.smooth_rate()
         }
     }
 }

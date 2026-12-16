@@ -1,7 +1,7 @@
 //! Context handed to every long-running operation: progress, pause/cancel, and questions to the UI.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -94,6 +94,43 @@ struct MeterState {
     started: Option<Instant>,
     /// Seconds between history points; doubles whenever the history is thinned out.
     step: f32,
+    /// Exponential moving average of the speed (bytes/s) and the time of its last update.
+    ema: Option<f64>,
+    /// When the current pass began (resets with each new pass; `started` is for the whole job).
+    pass_start: Option<Instant>,
+    /// Bytes done at the first sample, for the whole-job average.
+    first_done: u64,
+    /// The time left that is shown: it counts down by itself and is only nudged towards new estimates.
+    eta_shown: Option<(Instant, f64)>,
+    /// Highest permille shown so far in this pass: the bar never goes back.
+    permille: u32,
+    /// Last time the counters moved.
+    last_move: Option<Instant>,
+}
+
+/// Time constant of the speed average.
+const EMA_TAU: f64 = 3.0;
+/// The shown time left follows a new estimate with this time constant.
+const ETA_TAU: f64 = 5.0;
+/// No time left is shown before this much time and progress: it would be a guess.
+const ETA_MIN_SECS: f64 = 3.0;
+const ETA_MIN_PERMILLE: u32 = 20;
+/// Counters that did not move for this long mean "working, no news" rather than a speed of zero.
+const STALL: Duration = Duration::from_secs(2);
+
+/// Everything the displays (window, tray, status bar, CLI) need, computed once so they agree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JobSnapshot {
+    /// 0..=1000, never decreasing within a pass
+    pub permille: u32,
+    pub done: u64,
+    pub total: u64,
+    /// Smoothed speed; None while unknown or stalled
+    pub bytes_per_sec: Option<f64>,
+    /// Calm time left; None until it can be estimated
+    pub eta_secs: Option<u64>,
+    /// The counters did not move for a while although the job runs
+    pub stalled: bool,
 }
 
 /// The speed history keeps at most this many points; older ones are thinned out to half.
@@ -115,11 +152,32 @@ impl Meter {
         // a new pass (7-Zip retrying with a password, or test-after-add) starts below the last value
         if done < s.done || s.samples.back().is_some_and(|&(t, _)| now.duration_since(t) > GAP) {
             s.samples.clear();
+            s.ema = None;
+            if done < s.done {
+                s.permille = 0;
+                s.eta_shown = None;
+                s.first_done = done;
+                s.pass_start = None;
+            }
+        }
+        if done > s.done || s.last_move.is_none() {
+            s.last_move = Some(now);
         }
         s.done = done;
         s.total = total;
+        let pm = (done.min(total.max(1)) * 1000 / total.max(1)) as u32;
+        s.permille = s.permille.max(pm);
         if s.samples.back().is_some_and(|&(t, _)| now.duration_since(t) < Duration::from_millis(100)) {
             return;
+        }
+        if let Some(&(t, d)) = s.samples.back() {
+            let dt = now.duration_since(t).as_secs_f64();
+            let inst = done.saturating_sub(d) as f64 / dt;
+            let a = 1.0 - (-dt / EMA_TAU).exp();
+            s.ema = Some(s.ema.map_or(inst, |e| e + (inst - e) * a));
+        } else {
+            s.first_done = done;
+            s.pass_start.get_or_insert(now);
         }
         s.samples.push_back((now, done));
         while s.samples.len() > 2 && s.samples.front().is_some_and(|&(t, _)| now.duration_since(t) > WINDOW) {
@@ -165,7 +223,49 @@ impl Meter {
 
     /// Forgets the samples, e.g. while paused, so the pause does not count as slow progress.
     pub fn reset(&self) {
-        self.state.lock().unwrap().samples.clear();
+        let mut s = self.state.lock().unwrap();
+        s.samples.clear();
+        s.ema = None;
+    }
+
+    /// Speed and time left for display: smoothed speed, calm time left. Same shape as `rate`.
+    pub fn smooth_rate(&self) -> Option<Rate> {
+        let snap = self.snapshot();
+        Some(Rate { bytes_per_sec: snap.bytes_per_sec?, eta_secs: snap.eta_secs })
+    }
+
+    pub fn snapshot(&self) -> JobSnapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    fn snapshot_at(&self, now: Instant) -> JobSnapshot {
+        let mut s = self.state.lock().unwrap();
+        let stalled = s.last_move.is_some_and(|t| now.duration_since(t) > STALL);
+        let live = s.samples.back().is_some_and(|&(t, _)| now.duration_since(t) <= GAP * 2);
+        let speed = if live && !stalled && s.samples.len() >= 2 && rate_of(&s, now).is_some() { s.ema } else { None };
+        let mut snap = JobSnapshot { permille: s.permille, done: s.done, total: s.total, bytes_per_sec: speed, eta_secs: None, stalled };
+        let elapsed = s.pass_start.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
+        let left = s.total.saturating_sub(s.done) as f64;
+        match (speed, s.total > s.done) {
+            (Some(ema), true) if elapsed >= ETA_MIN_SECS && s.permille >= ETA_MIN_PERMILLE => {
+                let overall = (s.done - s.first_done.min(s.done)) as f64 / elapsed;
+                let blended = if overall > 0.0 { 0.7 * ema + 0.3 * overall } else { ema };
+                let raw = left / blended;
+                let shown = match s.eta_shown {
+                    None => raw,
+                    Some((t, prev)) => {
+                        let dt = now.duration_since(t).as_secs_f64();
+                        let natural = (prev - dt).max(0.0);
+                        natural + (raw - natural) * (1.0 - (-dt / ETA_TAU).exp())
+                    }
+                };
+                s.eta_shown = Some((now, shown));
+                snap.eta_secs = Some(shown.ceil() as u64);
+            }
+            (_, false) => s.eta_shown = None,
+            _ => {}
+        }
+        snap
     }
 
     pub fn rate(&self) -> Option<Rate> {
@@ -209,7 +309,13 @@ pub struct Ctx {
     last: Mutex<(u32, Instant)>,
     /// Percent range the current pass of a multi-pass job maps its 0..100 onto.
     span: Mutex<(u32, u32)>,
+    /// Fast path of `progress_bytes`: callers on hot read loops only touch these atomics, and the
+    /// locked work runs at most every `PUBLISH_EVERY`.
+    born: Instant,
+    next_publish_ns: AtomicU64,
 }
+
+const PUBLISH_EVERY: Duration = Duration::from_millis(50);
 
 impl Ctx {
     pub fn new(progress_fn: ProgressFn, password_fn: PasswordFn, conflict_fn: ConflictFn) -> Ctx {
@@ -225,6 +331,8 @@ impl Ctx {
             messages: Mutex::new(Vec::new()),
             last: Mutex::new((u32::MAX, Instant::now())),
             span: Mutex::new((0, 100)),
+            born: Instant::now(),
+            next_publish_ns: AtomicU64::new(0),
         }
     }
 
@@ -240,7 +348,15 @@ impl Ctx {
     }
 
     /// Progress of work measured in bytes: feeds the speed meter and reports the percentage.
+    ///
+    /// Cheap to call for every read: between publishes (50 ms) it costs one clock read and one
+    /// atomic load, no locks and no allocation. The end of the work (`done >= total`) always counts.
     pub fn progress_bytes(&self, done: u64, total: u64, file: &str) {
+        let now = self.born.elapsed().as_nanos() as u64;
+        if done < total && now < self.next_publish_ns.load(Ordering::Relaxed) {
+            return;
+        }
+        self.next_publish_ns.store(now + PUBLISH_EVERY.as_nanos() as u64, Ordering::Relaxed);
         self.meter.record(done, total);
         self.report((done.min(total) * 100 / total.max(1)) as u32, file);
     }
@@ -422,5 +538,67 @@ mod tests {
         feed(&m, t0, &(0..=10).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 10 * MB);
         feed(&m, t0, &[(1100, 0)], 10 * MB);
         assert_eq!(m.state.lock().unwrap().samples.len(), 1);
+    }
+
+    #[test]
+    fn smoothed_speed_ignores_a_short_burst() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &(0..=100).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 1000 * MB);
+        // a 0.3 s burst of 10x speed
+        feed(&m, t0, &(1..=3).map(|i| (10_000 + i * 100, 100 * MB + i * 10 * MB)).collect::<Vec<_>>(), 1000 * MB);
+        let snap = m.snapshot_at(t0 + Duration::from_millis(10_300));
+        let v = snap.bytes_per_sec.unwrap() / MB as f64;
+        assert!(v > 10.0 && v < 20.0, "{v}");
+    }
+
+    #[test]
+    fn eta_waits_then_counts_down_calmly() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &(0..=20).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 1000 * MB);
+        assert_eq!(m.snapshot_at(t0 + Duration::from_secs(2)).eta_secs, None, "too early for a guess");
+        feed(&m, t0, &(21..=40).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 1000 * MB);
+        let a = m.snapshot_at(t0 + Duration::from_secs(4)).eta_secs.unwrap();
+        assert!((90..=100).contains(&a), "{a}");
+        // the speed halves: the shown time grows slowly, not in one jump
+        feed(&m, t0, &(41..=50).map(|i| (4000 + (i - 40) * 100, 40 * MB + (i - 40) * MB / 2)).collect::<Vec<_>>(), 1000 * MB);
+        let b = m.snapshot_at(t0 + Duration::from_secs(5)).eta_secs.unwrap();
+        assert!(b > a - 5 && b < 2 * a, "{a} -> {b}");
+    }
+
+    #[test]
+    fn the_bar_never_goes_back_but_a_new_pass_restarts() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &[(0, 0), (200, 50 * MB)], 100 * MB);
+        assert_eq!(m.snapshot_at(t0).permille, 500);
+        // the total grew (more files found): the share would drop, the bar stays
+        feed(&m, t0, &[(400, 60 * MB)], 200 * MB);
+        assert_eq!(m.snapshot_at(t0).permille, 500);
+        feed(&m, t0, &[(600, MB)], 100 * MB);
+        assert_eq!(m.snapshot_at(t0).permille, 10);
+    }
+
+    #[test]
+    fn a_stall_shows_no_speed_and_is_flagged() {
+        let m = Meter::default();
+        let t0 = Instant::now();
+        feed(&m, t0, &(0..=20).map(|i| (i * 100, i * MB)).collect::<Vec<_>>(), 100 * MB);
+        let ok = m.snapshot_at(t0 + Duration::from_millis(2100));
+        assert!(ok.bytes_per_sec.is_some() && !ok.stalled);
+        let st = m.snapshot_at(t0 + Duration::from_millis(5000));
+        assert!(st.bytes_per_sec.is_none() && st.stalled, "{st:?}");
+    }
+
+    #[test]
+    fn progress_bytes_is_throttled_but_keeps_the_end() {
+        let ctx = Ctx::silent(Choice::Yes);
+        for i in 0..1000u64 {
+            ctx.progress_bytes(i, 2000, "a");
+        }
+        ctx.progress_bytes(2000, 2000, "a");
+        assert_eq!(ctx.meter.state.lock().unwrap().done, 2000);
+        assert!(ctx.meter.state.lock().unwrap().samples.len() <= 3);
     }
 }
