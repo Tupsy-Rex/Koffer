@@ -29,6 +29,7 @@ DialogWindow {
         { name: qsTr("Backup"), format: "7z", level: 5, dict: "", solid: true, testAfter: true, update: 1, storeCompressed: true },
         { name: qsTr("Send by mail"), format: "zip", level: 3, dict: "", solid: false, testAfter: false, update: 0, storeCompressed: true },
         { name: qsTr("Fast"), format: "tar.zst", level: 2, dict: "", solid: false, testAfter: false, update: 0 },
+        { name: qsTr("Auto (balanced)"), format: "7z", level: 3, dict: "", solid: false, testAfter: false, update: 0, auto: "Balanced" },
         { name: qsTr("Maximum compression"), format: "7z", level: 5, dict: "64 MB", solid: true, testAfter: true, update: 0, storeCompressed: false }
     ]
     function loadProfiles() {
@@ -53,6 +54,25 @@ DialogWindow {
         testAfter.checked = !!p.testAfter
         update.currentIndex = p.update || 0
         storeCompressed.checked = p.storeCompressed !== false
+        goalBox.currentIndex = p.auto ? ["Manual", "Fastest", "Balanced", "Smallest"].indexOf(p.auto) : 0
+        autoApply()
+    }
+    // Auto: scan + sample the files, then set method, dictionary, solid and "store media" for the goal
+    function autoPlan(goal, fmtId, items) {
+        return JSON.parse(backendRef.autoPlan(JSON.stringify({ goal: goal, format: fmtId, baseDir: d.baseDir || "", items: items, excludes: excludes.text })) || "{}")
+    }
+    function autoApply() {
+        autoReason.text = ""
+        if (goalBox.currentIndex === 0 || !d.baseDir) return
+        var items = filesArea.text.split("\n").map(function (s) { return s.trim() }).filter(function (s) { return s.length > 0 })
+        var p = autoPlan(goalBox.currentText2, formatId, items)
+        if (p.level === undefined) return
+        method.currentIndex = p.level
+        var di = p.dict ? dict.find(p.dict) : 0
+        dict.currentIndex = di >= 0 ? di : 0
+        solid.checked = p.solid
+        storeCompressed.checked = p.storeCompressed
+        autoReason.text = p.reason
     }
     function applyProfileByName(name) {
         for (var i = 0; i < profiles.length; i++) if (profiles[i].name === name) { profileBox.currentIndex = i; applyProfile(profiles[i]); return true }
@@ -84,6 +104,10 @@ DialogWindow {
         var f = formatAvailable(p.format) ? p.format : "7z"
         var info = {}
         for (i = 0; i < formats.length; i++) if (formats[i].id === f) info = formats[i]
+        if (p.auto) {
+            var ap = autoPlan(p.auto, f, d.items)
+            if (ap.level !== undefined) p = { level: ap.level, dict: ap.dict, solid: ap.solid && !!info.solid, update: p.update, testAfter: p.testAfter, storeCompressed: ap.storeCompressed }
+        }
         var name = d.archive.substring(d.archive.lastIndexOf("/") + 1)
         var dest = (dp.dest || "").trim() || here
         if (dest === "~" || dest.startsWith("~/")) dest = backendRef.homeDir() + dest.substring(1)
@@ -107,6 +131,7 @@ DialogWindow {
     }
     function setFormat(id) {
         formatId = id
+        autoApply()
         if (!fixedArchive) archiveName.text = stripKnownExt(archiveName.text) + extFor(id)
     }
 
@@ -118,6 +143,8 @@ DialogWindow {
         method.currentIndex = data.level !== undefined ? data.level : 3
         update.currentIndex = 0
         dict.currentIndex = 0
+        goalBox.currentIndex = 0
+        autoReason.text = ""
         volume.editText = ""
         password = data.password || ""
         encryptNames = false
@@ -185,6 +212,25 @@ DialogWindow {
                     onClicked: dlg.deleteProfile(dlg.profiles[profileBox.currentIndex].name)
                 }
             }
+            RowLayout {
+                Layout.fillWidth: true
+                MnemonicLabel { label: qsTr("&Goal"); buddy: goalBox }
+                ComboBox {
+                    id: goalBox
+                    Layout.fillWidth: true
+                    model: [qsTr("Manual"), qsTr("Fastest"), qsTr("Balanced"), qsTr("Smallest")]
+                    // the goal names go to the backend untranslated
+                    property string currentText2: ["Manual", "Fastest", "Balanced", "Smallest"][currentIndex]
+                    onActivated: dlg.autoApply()
+                }
+            }
+            Label {
+                id: autoReason
+                visible: text.length > 0 && goalBox.currentIndex > 0
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                opacity: 0.8
+            }
             Label { text: dlg.d.intoArchive ? "Add to archive" : "Archive name" }
             RowLayout {
                 Layout.fillWidth: true
@@ -226,10 +272,11 @@ DialogWindow {
                         columns: 2
                         Layout.fillWidth: true
                         MnemonicLabel { label: qsTr("Compression &method"); buddy: method }
-                        ComboBox { id: method; Layout.fillWidth: true; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"] }
+                        ComboBox { id: method; Layout.fillWidth: true; onActivated: goalBox.currentIndex = 0; model: ["Store", "Fastest", "Fast", "Normal", "Good", "Best"] }
                         MnemonicLabel { label: qsTr("&Dictionary size"); buddy: dict }
                         ComboBox {
                             id: dict
+                            onActivated: goalBox.currentIndex = 0
                             Layout.fillWidth: true
                             enabled: dlg.fmt.dict
                             model: ["Default", "256 KB", "1 MB", "4 MB", "16 MB", "32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1024 MB"]
@@ -255,7 +302,7 @@ DialogWindow {
                     Layout.alignment: Qt.AlignTop
                     ColumnLayout {
                         CheckBox { id: delAfter; text: qsTr("D&elete files after archiving") }
-                        CheckBox { id: solid; text: qsTr("Create so&lid archive"); enabled: dlg.fmt.solid }
+                        CheckBox { id: solid; onToggled: goalBox.currentIndex = 0; text: qsTr("Create so&lid archive"); enabled: dlg.fmt.solid }
                         CheckBox { id: recovery; text: qsTr("Add re&covery record"); enabled: dlg.fmt.recovery }
                         CheckBox { id: testAfter; text: qsTr("&Test archived files") }
                         CheckBox {
