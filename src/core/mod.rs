@@ -10,6 +10,7 @@ pub mod srep;
 pub mod tak;
 pub mod compare;
 pub mod hashing;
+pub mod headcache;
 pub mod log;
 pub mod memarc;
 pub mod job;

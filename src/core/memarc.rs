@@ -32,6 +32,7 @@ pub fn virtual_path(name: &str) -> PathBuf {
 }
 
 pub fn register(path: &Path, data: Vec<u8>) {
+    super::headcache::forget(path);
     registry().lock().unwrap().insert(path.to_path_buf(), (Arc::new(data), Instant::now()));
 }
 
