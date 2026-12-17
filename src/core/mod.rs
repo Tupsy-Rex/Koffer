@@ -1,3 +1,4 @@
+pub mod automethod;
 pub mod entry;
 pub mod arcpipe;
 pub mod bcm;

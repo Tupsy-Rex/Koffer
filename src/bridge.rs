@@ -163,6 +163,8 @@ pub mod qobject {
         #[qinvokable]
         fn formats(self: &Backend) -> QString;
         #[qinvokable]
+        fn auto_plan(self: &Backend, req: &QString) -> QString;
+        #[qinvokable]
         fn add_defaults(self: &Backend, names: &QString, external: &QString) -> QString;
         #[qinvokable]
         fn start_add(self: Pin<&mut Backend>, spec: &QString);
@@ -2099,6 +2101,18 @@ impl qobject::Backend {
             v.push(json!({"path": m, "label": util::file_name_of(Path::new(&m)), "depth": 0, "icon": "drive-removable-media"}));
         }
         q(Value::Array(v).to_string())
+    }
+
+    /// Auto method: `{goal, format, baseDir, items, excludes}` -> `{level, dict, solid, storeCompressed, reason}`
+    pub fn auto_plan(&self, req: &QString) -> QString {
+        use crate::core::automethod as am;
+        let v: Value = serde_json::from_str(&req.to_string()).unwrap_or_default();
+        let Some(goal) = v["goal"].as_str().and_then(am::Goal::parse) else { return q("{}") };
+        let items: Vec<String> = v["items"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let excludes = util::split_masks(v["excludes"].as_str().unwrap_or(""));
+        let sc = am::scan(Path::new(v["baseDir"].as_str().unwrap_or("")), &items, &excludes);
+        let plan = am::plan(&sc, goal, v["format"].as_str().unwrap_or("7z"), util::available_memory());
+        q(serde_json::to_string(&plan).unwrap_or_default())
     }
 
     pub fn formats(&self) -> QString {
