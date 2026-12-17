@@ -32,7 +32,7 @@ pub fn dict_code_for(len: usize) -> u32 {
 struct BitWriter {
     out: Vec<u8>,
     acc: u64,
-    nbits: u32, // valid bits in `acc` (right-aligned, MSB-first stream)
+    nbits: u32, // valid bits in the low end of `acc` (always < 32 between calls)
 }
 
 impl BitWriter {
@@ -45,11 +45,8 @@ impl BitWriter {
     }
 
     /// Write `n` (<=32) low bits of `v`, MSB first.
-    #[inline]
+    #[inline(always)]
     fn put(&mut self, v: u32, n: u32) {
-        if n == 0 {
-            return;
-        }
         let v = if n == 32 {
             v as u64
         } else {
@@ -57,25 +54,33 @@ impl BitWriter {
         };
         self.acc = (self.acc << n) | v;
         self.nbits += n;
-        while self.nbits >= 8 {
-            self.nbits -= 8;
-            self.out.push((self.acc >> self.nbits) as u8);
+        if self.nbits >= 32 {
+            self.nbits -= 32;
+            let w = (self.acc >> self.nbits) as u32;
+            self.out.extend_from_slice(&w.to_be_bytes());
         }
-        self.acc &= (1u64 << self.nbits) - 1;
     }
 
     /// Returns (bytes, bits used in last byte 1..=8).
     fn finish(mut self) -> (Vec<u8>, u8) {
-        if self.nbits == 0 {
-            if self.out.is_empty() {
-                self.out.push(0);
-                return (self.out, 1);
-            }
-            return (self.out, 8);
+        let full = (self.nbits / 8) as usize;
+        let rem = self.nbits % 8;
+        // The pending bits, MSB first, in the low `nbits` of `acc`.
+        let pending = self.acc & ((1u64 << self.nbits) - 1);
+        for k in 0..full {
+            let shift = self.nbits - 8 * (k as u32 + 1);
+            self.out.push((pending >> shift) as u8);
         }
-        let used = self.nbits as u8;
-        self.out.push((self.acc << (8 - used)) as u8);
-        (self.out, used)
+        if rem > 0 {
+            self.out
+                .push(((pending & ((1u64 << rem) - 1)) << (8 - rem)) as u8);
+            return (self.out, rem as u8);
+        }
+        if self.out.is_empty() {
+            self.out.push(0);
+            return (self.out, 1);
+        }
+        (self.out, 8)
     }
 }
 
@@ -227,6 +232,24 @@ enum Tok {
     Rep(u8, u32),
     /// Filter definition: (type code, start, length, delta channels).
     Filter(u32, u32, u32, u32),
+    /// A run of plain literals: `buf[start..start+len]`, start as (high, low) 32 bits.
+    Run(u32, u32, u32),
+}
+
+fn run_tok(start: usize, len: usize) -> Tok {
+    Tok::Run((start >> 32) as u32, start as u32, len as u32)
+}
+
+/// Append a literal run, merging with a directly preceding one.
+fn push_run(toks: &mut Vec<Tok>, start: usize, len: usize) {
+    if let Some(Tok::Run(hi, lo, l)) = toks.last_mut() {
+        let prev = ((*hi as usize) << 32) | *lo as usize;
+        if prev + *l as usize == start && (*l as usize) + len <= u32::MAX as usize {
+            *l += len as u32;
+            return;
+        }
+    }
+    toks.push(run_tok(start, len));
 }
 
 fn len_code(len: u32) -> (usize, u32, u32) {
@@ -472,7 +495,7 @@ fn put_filter_value(bw: &mut BitWriter, v: u32) {
     }
 }
 
-fn encode_block(toks: &[Tok], last: bool) -> Vec<u8> {
+fn encode_block(toks: &[Tok], buf: &[u8], last: bool) -> Vec<u8> {
     // histograms
     let mut fl = vec![0u32; NC];
     let mut fd = vec![0u32; DC];
@@ -482,6 +505,12 @@ fn encode_block(toks: &[Tok], last: bool) -> Vec<u8> {
         match *t {
             Tok::Filter(..) => fl[256] += 1,
             Tok::Lit(b) => fl[b as usize] += 1,
+            Tok::Run(hi, lo, len) => {
+                let st = ((hi as usize) << 32) | lo as usize;
+                for &b in &buf[st..st + len as usize] {
+                    fl[b as usize] += 1;
+                }
+            }
             Tok::Match(len, dist) => {
                 let (slot, _, _) = len_code(len - dist_bonus(dist));
                 fl[262 + slot] += 1;
@@ -547,6 +576,12 @@ fn encode_block(toks: &[Tok], last: bool) -> Vec<u8> {
                 }
             }
             Tok::Lit(b) => tl.put(&mut bw, b as usize),
+            Tok::Run(hi, lo, len) => {
+                let st = ((hi as usize) << 32) | lo as usize;
+                for &b in &buf[st..st + len as usize] {
+                    bw.put(tl.codes[b as usize], tl.lens[b as usize] as u32);
+                }
+            }
             Tok::Match(len, dist) => {
                 let (slot, eb, ev) = len_code(len - dist_bonus(dist));
                 tl.put(&mut bw, 262 + slot);
@@ -752,14 +787,14 @@ pub(crate) fn compress_ctl(
     }
     let parts = parallel_map(&chunks, |&(a, b)| {
         let toks = tokenize_chunk(&buf, a, b, window, &ftoks, effort, ctl)?;
-        encode_tokens(&toks, ctl)
+        encode_tokens(&toks, &buf, ctl)
     });
     let mut blocks: Vec<Vec<u8>> = Vec::new();
     for part in parts {
         blocks.extend(part?);
     }
     if blocks.is_empty() {
-        blocks.push(encode_block(&[], true));
+        blocks.push(encode_block(&[], &[], true));
     } else {
         mark_last(blocks.last_mut().unwrap());
     }
@@ -767,27 +802,53 @@ pub(crate) fn compress_ctl(
 }
 
 /// Split tokens into blocks of roughly BLOCK_INPUT input bytes and encode each.
-fn encode_tokens(toks: &[Tok], ctl: Option<&Progress>) -> Option<Vec<Vec<u8>>> {
+fn encode_tokens(toks: &[Tok], buf: &[u8], ctl: Option<&Progress>) -> Option<Vec<Vec<u8>>> {
     let mut out = Vec::new();
-    let mut s0 = 0;
+    let mut cur: Vec<Tok> = Vec::new();
     let mut covered = 0usize;
+    let n = toks.len();
     for (i, t) in toks.iter().enumerate() {
-        covered += match *t {
-            Tok::Lit(_) => 1,
-            Tok::Filter(..) => 0,
-            Tok::Match(l, _) | Tok::Rep(_, l) => l as usize,
-        };
-        if covered >= BLOCK_INPUT && i + 1 < toks.len() {
-            if !proceed(ctl) {
-                return None;
+        let more = i + 1 < n;
+        match *t {
+            Tok::Run(hi, lo, len) => {
+                let mut start = ((hi as usize) << 32) | lo as usize;
+                let mut left = len as usize;
+                while left > 0 {
+                    let take = left.min(BLOCK_INPUT - covered);
+                    cur.push(run_tok(start, take));
+                    covered += take;
+                    start += take;
+                    left -= take;
+                    if covered >= BLOCK_INPUT && (left > 0 || more) {
+                        if !proceed(ctl) {
+                            return None;
+                        }
+                        out.push(encode_block(&cur, buf, false));
+                        cur.clear();
+                        covered = 0;
+                    }
+                }
             }
-            out.push(encode_block(&toks[s0..=i], false));
-            s0 = i + 1;
-            covered = 0;
+            other => {
+                covered += match other {
+                    Tok::Lit(_) => 1,
+                    Tok::Match(l, _) | Tok::Rep(_, l) => l as usize,
+                    _ => 0,
+                };
+                cur.push(other);
+                if covered >= BLOCK_INPUT && more {
+                    if !proceed(ctl) {
+                        return None;
+                    }
+                    out.push(encode_block(&cur, buf, false));
+                    cur.clear();
+                    covered = 0;
+                }
+            }
         }
     }
-    if s0 < toks.len() {
-        out.push(encode_block(&toks[s0..], false));
+    if !cur.is_empty() {
+        out.push(encode_block(&cur, buf, false));
     }
     Some(out)
 }
@@ -960,6 +1021,7 @@ impl Model {
     fn add(&mut self, t: &Tok) {
         match *t {
             Tok::Filter(..) => self.fl[256] += 1,
+            Tok::Run(..) => {}
             Tok::Lit(b) => self.fl[b as usize] += 4,
             Tok::Match(len, dist) => {
                 self.fl[262 + len_code(len - dist_bonus(dist)).0] += 4;
@@ -1022,6 +1084,88 @@ fn tokenize_chunk(
     }
 }
 
+/// Skip-ahead for incompressible data (media, archives): when a probe parse
+/// finds almost no matches, the next stretches are emitted as plain literals
+/// without any match search, then probed again at growing intervals.
+struct Skipper {
+    backoff: u32,
+    left: u32,
+}
+
+/// Matches must cover at least 1/SKIP_RATIO of a probe, else it counts as incompressible.
+const SKIP_RATIO: usize = 50;
+/// Initial and maximum skip length, in segments of `SEGMENT` bytes.
+const SKIP_START: u32 = 16;
+const SKIP_MAX: u32 = 32;
+
+impl Skipper {
+    fn new() -> Self {
+        Skipper {
+            backoff: 0,
+            left: 0,
+        }
+    }
+    fn start(&mut self) {
+        self.backoff = SKIP_START;
+        self.left = SKIP_START;
+    }
+    fn skipping(&self) -> bool {
+        self.left > 0
+    }
+    /// Account for one skipped segment.
+    fn consume(&mut self) {
+        self.left -= 1;
+    }
+    /// Feed the result of a probe/normal parse of `len` bytes, `matched` of them covered by matches.
+    fn observe(&mut self, matched: usize, len: usize, random: bool) {
+        if len > 0 && random && matched * SKIP_RATIO < len {
+            self.backoff = (self.backoff * 2).clamp(2, SKIP_MAX);
+            self.left = self.backoff;
+        } else {
+            self.backoff = 0;
+            self.left = 0;
+        }
+    }
+}
+
+/// Order-0 entropy of at least 7.9 bits per byte: compressed or encrypted data.
+fn random_like(data: &[u8]) -> bool {
+    crate::filters::entropy_bits(data) >= 7.8 * data.len() as f64
+}
+
+/// Cheap look at a chunk: run the fast parser (greedy matches plus
+/// repeat-distance matches, 32 KiB of history) over two 16 KiB windows, one at
+/// the start and one in the middle. The chunk counts as incompressible only if
+/// in both windows matches cover less than 2% and the bytes look random.
+/// Uses the real parsing machinery, so it agrees with the later per-segment probes.
+fn looks_compressible(buf: &[u8], a: usize, b: usize, window: usize) -> bool {
+    let probe = |from: usize| -> bool {
+        let e = b.min(from + 16 * 1024);
+        if e < from + 4096 {
+            return true; // too small to be worth skipping
+        }
+        let effort = Effort {
+            depth: 8,
+            optimal: false,
+            history: 32 * 1024,
+            bucket: 8,
+        };
+        let Some(toks) = tokenize_fast_core::<8>(buf, from, e, window, &[], effort, None, false)
+        else {
+            return true;
+        };
+        let matched: usize = toks
+            .iter()
+            .map(|t| match *t {
+                Tok::Match(l, _) | Tok::Rep(_, l) => l as usize,
+                _ => 0,
+            })
+            .sum();
+        matched * SKIP_RATIO >= e - from || !random_like(&buf[from..e])
+    };
+    probe(a) || (b - a >= 64 * 1024 && probe(a + (b - a) / 2))
+}
+
 /// Index the history before `a` into the match finder in slices, so a cancel
 /// is noticed quickly even when a chunk starts with megabytes of history.
 fn index_history<const B: usize>(
@@ -1059,7 +1203,15 @@ fn chunk<const B: usize>(
     let depth = effort.depth;
     let base = a.saturating_sub(window.min(effort.history));
     let mut m = Matcher::<B>::new(buf, base, b, window);
-    let mut ins = index_history(&mut m, base, a, ctl)?;
+    let mut skipper = Skipper::new();
+    let mut ins;
+    if looks_compressible(buf, a, b, window) {
+        ins = index_history(&mut m, base, a, ctl)?;
+    } else {
+        // Incompressible: no history indexing, start in skip mode.
+        ins = a;
+        skipper.start();
+    }
     let mut toks = Vec::with_capacity((b - a) / 3);
     let mut model = Model::new();
     let mut cache = [0u32; 4];
@@ -1084,6 +1236,14 @@ fn chunk<const B: usize>(
             i1 = i1.min(marks[mi].0);
         }
         let len = i1 - i0;
+        if skipper.skipping() {
+            push_run(&mut toks, i0, len);
+            ins = ins.max(i1);
+            skipper.consume();
+            bump(ctl, |p| &p.done, len as u64);
+            i0 = i1;
+            continue;
+        }
         for c in cost[..=len].iter_mut() {
             *c = f32::INFINITY;
         }
@@ -1211,6 +1371,14 @@ fn chunk<const B: usize>(
             model.add(t);
         }
         model.refresh();
+        let matched: usize = toks[first_new..]
+            .iter()
+            .map(|t| match *t {
+                Tok::Match(l, _) | Tok::Rep(_, l) => l as usize,
+                _ => 0,
+            })
+            .sum();
+        skipper.observe(matched, len, random_like(&buf[i0..i1]));
         bump(ctl, |p| &p.done, (i1 - i0) as u64);
         i0 = i1;
     }
@@ -1232,9 +1400,35 @@ fn tokenize_fast<const B: usize>(
     effort: Effort,
     ctl: Option<&Progress>,
 ) -> Option<Vec<Tok>> {
+    tokenize_fast_core::<B>(buf, a, b, window, marks, effort, ctl, true)
+}
+
+/// The fast parser. `allow_skip` enables the incompressible-data skip logic
+/// (off when it is used as the compressibility probe itself).
+#[allow(clippy::too_many_arguments)]
+fn tokenize_fast_core<const B: usize>(
+    buf: &[u8],
+    a: usize,
+    b: usize,
+    window: usize,
+    marks: &[(usize, Tok)],
+    effort: Effort,
+    ctl: Option<&Progress>,
+    allow_skip: bool,
+) -> Option<Vec<Tok>> {
     let base = a.saturating_sub(window.min(effort.history));
     let mut m = Matcher::<B>::new(buf, base, b, window);
-    let mut ins = index_history(&mut m, base, a, ctl)?;
+    let mut skipper = Skipper::new();
+    let mut ins;
+    if !allow_skip || looks_compressible(buf, a, b, window) {
+        ins = index_history(&mut m, base, a, ctl)?;
+    } else {
+        ins = a;
+        skipper.start();
+    }
+    let mut skip_until = a;
+    let mut win_start = a;
+    let mut win_matched = 0usize;
     let mut toks = Vec::with_capacity((b - a) / 4);
     let mut mi = marks.partition_point(|mk| mk.0 < a);
     let end_marks = marks.partition_point(|mk| mk.0 < b);
@@ -1265,6 +1459,10 @@ fn tokenize_fast<const B: usize>(
             }
             best
         };
+    if skipper.skipping() {
+        skip_until = (a + skipper.left as usize * SEGMENT).min(b);
+        skipper.left = 0;
+    }
     while i < b {
         if i >= next_check {
             if !proceed(ctl) {
@@ -1279,6 +1477,30 @@ fn tokenize_fast<const B: usize>(
             mi += 1;
         }
         let limit = if mi < end_marks { marks[mi].0 } else { b };
+        if i < skip_until {
+            // Skip mode: plain literals, no match search, no indexing.
+            let end = skip_until.min(limit).min(next_check);
+            push_run(&mut toks, i, end - i);
+            i = end;
+            ins = ins.max(i);
+            if i >= skip_until {
+                win_start = i;
+                win_matched = 0;
+                next_check = next_check.max(i + 1).min(i + 16 * 1024);
+            }
+            continue;
+        }
+        if allow_skip && i >= win_start + 16 * 1024 {
+            // Probe window finished: decide whether to start skipping.
+            skipper.observe(win_matched, i - win_start, random_like(&buf[win_start..i]));
+            win_start = i;
+            win_matched = 0;
+            if skipper.skipping() {
+                skip_until = (i + skipper.left as usize * SEGMENT).min(b);
+                skipper.left = 0;
+                continue;
+            }
+        }
         let cap = limit - i;
         m.prefetch_bucket(i + AHEAD_BUCKET);
         m.prefetch_data(i + AHEAD_DATA);
@@ -1333,6 +1555,7 @@ fn tokenize_fast<const B: usize>(
             toks.push(Tok::Match(len as u32, dist as u32));
             step = len;
         }
+        win_matched += step;
         // Index only the start of long matches: the interior rarely pays off.
         let stop = if step > 24 { i + 8 } else { i + step };
         while ins < stop {

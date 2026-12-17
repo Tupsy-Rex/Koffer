@@ -185,7 +185,7 @@ pub fn forward(filter: Filter, data: &[u8], start: usize, len: usize) -> Option<
 const PLAN_BLOCK: usize = 32 * 1024;
 
 /// Order-0 entropy of `data`, in bits for the whole slice.
-fn entropy_bits(data: &[u8]) -> f64 {
+pub(crate) fn entropy_bits(data: &[u8]) -> f64 {
     if data.is_empty() {
         return 0.0;
     }
@@ -264,6 +264,13 @@ pub(crate) fn plan_ctl(
         // x86 code: CALL/JMP rel32 operands have a 00 or FF top byte.
         if looks_x86 && x86_call_density(blk) >= 0.002 {
             return Filter::E8E9;
+        }
+        // Already-compressed data (media, archives) sits at ~8 bits per byte;
+        // no transform helps and the stride search would be wasted work. A
+        // 8 KiB sample is enough to tell.
+        let probe = &blk[..8 * 1024];
+        if entropy_bits(probe) >= 7.9 * probe.len() as f64 {
+            return Filter::None;
         }
         let raw = entropy_bits(blk);
         let mut best = (raw, Filter::None);

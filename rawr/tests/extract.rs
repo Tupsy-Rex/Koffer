@@ -919,3 +919,73 @@ fn solid_archives_with_directories_pass_sevenzip() {
         }
     }
 }
+
+/// Incompressible data is emitted without match search; compressible stretches
+/// inside it must still be found, and every mode must stay valid.
+#[test]
+fn incompressible_skip_keeps_archives_valid_and_finds_compressible_parts() {
+    // [noise 2 MB][text 1 MB][noise 2 MB][text 1 MB][noise 1 MB]
+    let mut data = Vec::new();
+    data.extend(blob(2_000_000, 31));
+    data.extend(text(1_000_000));
+    data.extend(blob(2_000_000, 32));
+    data.extend(text(1_000_000));
+    data.extend(blob(1_000_000, 33));
+    let noise = 5_000_000usize;
+    let d = scratch("skipmix");
+    for (label, method) in [
+        ("m1", Method::Fast),
+        ("m3", Method::Normal),
+        ("m5", Method::Best),
+    ] {
+        let rar = d.join(format!("{label}.rar"));
+        let progress = rawr::Progress::new();
+        let mut w = Writer::with_options(
+            fs::File::create(&rar).unwrap(),
+            rawr::Options {
+                method,
+                progress: Some(progress.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_file("mix.bin", &data, &Entry::default()).unwrap();
+        w.finish().unwrap();
+        let size = fs::metadata(&rar).unwrap().len() as usize;
+        // The 2 MB of text must have shrunk a lot (text compresses ~5x here).
+        assert!(
+            size < noise + 700_000,
+            "{label}: compressible parts were not compressed ({size} bytes)"
+        );
+        assert_eq!(
+            progress.done.load(std::sync::atomic::Ordering::Relaxed),
+            data.len() as u64,
+            "{label}: done counter"
+        );
+        if have("7z") {
+            let out = d.join(format!("o7-{label}"));
+            run(Command::new("7z")
+                .arg("x")
+                .arg("-y")
+                .arg(format!("-o{}", out.display()))
+                .arg(&rar));
+            assert!(
+                fs::read(out.join("mix.bin")).unwrap() == data,
+                "{label}: 7z"
+            );
+        }
+        if have("bsdtar") {
+            let out = d.join(format!("obt-{label}"));
+            fs::create_dir_all(&out).unwrap();
+            run(Command::new("bsdtar")
+                .arg("-xf")
+                .arg(&rar)
+                .arg("-C")
+                .arg(&out));
+            assert!(
+                fs::read(out.join("mix.bin")).unwrap() == data,
+                "{label}: bsdtar"
+            );
+        }
+    }
+}

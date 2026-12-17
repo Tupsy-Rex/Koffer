@@ -147,3 +147,11 @@ Measured on a 2.2 MB ELF (libc): rar -m3 829 KB, RAWR Normal 847 KB, RAWR Best 8
 | Bug: directory and symlink headers in a solid archive had compression info 0 (no solid bit). 7-Zip drops its dictionary at such an entry, so every file after a directory failed (data error / CRC failed) | black-box: reproduced with `7z t`; bsdtar and unrar were lenient |
 | Fix: once compressed data is part of the solid stream, directory and symlink headers carry the solid bit (compression info 0x40) | black-box: the official `rar` 7.23 writes exactly this for directories in solid archives (compared header dumps) |
 
+## Stage 17: skipping match search on incompressible data
+| Part | Derived from |
+|------|--------------|
+| Per chunk, two 16 KiB probe windows (start and middle) run through the fast parser; a chunk is "incompressible" only if matches cover under 2% AND the bytes have order-0 entropy of at least 7.8 bits | own design; thresholds measured on real FLAC (median window entropy 7.97) and on synthetic audio that must stay compressible (entropy 7.6) |
+| Incompressible chunks are emitted as literal runs (`Tok::Run` pointing into the input) without match search or history indexing, re-probed after 16, then 32 segments of 16 KiB (probe more often when matches show up) | own design |
+| Filter planner skips the stride search when an 8 KiB sample has at least 7.9 bits of entropy; 64-bit bit writer | own design |
+| Measured against the previous build on 24 and 173 real FLAC files (see commit message) | black-box timing |
+
