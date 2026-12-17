@@ -700,3 +700,75 @@ fn archives_inside_archives_open_from_memory() {
     assert!(reopen(&["photos.tar.zst", "deep.zip"]).index.get("a.txt").is_some());
     assert_ne!(fs::read(d.join("outer.zip")).unwrap(), before, "undo goes back one change: the first write-back stays");
 }
+
+/// Previews in a compressed tar come from the heads kept while listing; the answers are the same
+/// as reading the archive.
+#[test]
+fn tar_previews_come_from_heads_kept_while_listing() {
+    let d = util::new_temp_dir("heads");
+    let src = d.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for i in 0..20 {
+        fs::write(src.join(format!("f{i:02}.txt")), format!("{i}").repeat(100_000)).unwrap();
+    }
+    fs::write(src.join("small.txt"), "tiny").unwrap();
+    let ctx = Ctx::silent(Choice::Yes);
+    ops::add(&ctx, &AddSpec { archive: d.join("a.tar.zst").to_string_lossy().into(), format: "tar.zst".into(), level: 3, base_dir: src.to_string_lossy().into(), items: vec!["f05.txt".into(), "f19.txt".into(), "small.txt".into()], ..Default::default() }).unwrap();
+    let mut o = ops::open(&ctx, &d.join("a.tar.zst")).unwrap();
+    let take = |o: &mut ops::Opened, name: &str, limit| {
+        let mut r = None;
+        ops::read_entries(&Ctx::silent(Choice::No), o, &[name.to_string()], limit, &mut |_, data, size| r = Some((data, size))).unwrap();
+        r.unwrap()
+    };
+    assert!(super::headcache::get(&o.path, "f19.txt", 10).is_some(), "kept by the listing");
+    let (data, size) = take(&mut o, "f19.txt", 1000);
+    assert_eq!((data, size), ("19".repeat(500).into_bytes(), 200_000));
+    assert_eq!(take(&mut o, "small.txt", 1 << 20), (b"tiny".to_vec(), 4));
+    // more than the head holds: read from the archive, still right
+    let (data, _) = take(&mut o, "f05.txt", 80_000);
+    assert_eq!(data.len(), 80_000);
+    // an archive rewritten in place does not answer with old heads
+    fs::write(src.join("small.txt"), "other!").unwrap();
+    ops::add(&ctx, &AddSpec { archive: d.join("a.tar.zst").to_string_lossy().into(), format: "tar.zst".into(), level: 3, base_dir: src.to_string_lossy().into(), items: vec!["small.txt".into()], ..Default::default() }).unwrap();
+    let mut o = ops::open(&ctx, &d.join("a.tar.zst")).unwrap();
+    assert_eq!(take(&mut o, "small.txt", 100).0, b"other!");
+}
+
+/// `cargo test --release bench_tar_preview -- --ignored --nocapture`: preview the Nth file of a
+/// big tar.zst, with the heads kept by the listing and straight from the archive.
+#[test]
+#[ignore]
+fn bench_tar_preview() {
+    use std::time::Instant;
+    let d = util::new_temp_dir("benchtar");
+    let src = d.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let mut x = 0x9e3779b97f4a7c15u64;
+    let n = 400;
+    for i in 0..n {
+        // word-like text that compresses about 3x
+        let mut s = String::new();
+        while s.len() < 1 << 20 {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            s.push_str(&format!("{:x} ", x % 5000));
+        }
+        fs::write(src.join(format!("f{i:04}.txt")), s).unwrap();
+    }
+    let ctx = Ctx::silent(Choice::Yes);
+    let items: Vec<String> = (0..n).map(|i| format!("f{i:04}.txt")).collect();
+    ops::add(&ctx, &AddSpec { archive: d.join("big.tar.zst").to_string_lossy().into(), format: "tar.zst".into(), level: 3, base_dir: src.to_string_lossy().into(), items, ..Default::default() }).unwrap();
+    println!("archive: {} MB", fs::metadata(d.join("big.tar.zst")).unwrap().len() >> 20);
+    let t = Instant::now();
+    let mut o = ops::open(&ctx, &d.join("big.tar.zst")).unwrap();
+    println!("open (list + keep heads): {:?}", t.elapsed());
+    for k in [10, 200, 399] {
+        let name = format!("f{k:04}.txt");
+        let t = Instant::now();
+        let mut got = 0;
+        super::tarfmt::read_entries(&Ctx::silent(Choice::No), &o.path, &[name.clone()], 65536, &mut |_, d, _| got = d.len()).unwrap();
+        let before = t.elapsed();
+        let t = Instant::now();
+        ops::read_entries(&Ctx::silent(Choice::No), &mut o, &[name], 65536, &mut |_, d, _| got = d.len()).unwrap();
+        println!("preview file #{k}: before {before:?}  after {:?}  ({got} bytes)", t.elapsed());
+    }
+}

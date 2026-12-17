@@ -252,7 +252,17 @@ pub fn read_entries(ctx: &Ctx, arc: &mut Opened, paths: &[String], limit: u64, f
             Err(Err(_fallback)) => {}
         }
     } else if reader_for(&arc.path) == Tool::Tar && !freearc::is_freearc(&arc.path) {
-        tarfmt::read_entries(ctx, &arc.path, &wanted, limit, found)?;
+        // heads kept while listing answer without decoding the archive again
+        let mut rest = Vec::new();
+        for w in &wanted {
+            match super::headcache::get(&arc.path, w, limit) {
+                Some((data, size)) => found(w, data, size),
+                None => rest.push(w.clone()),
+            }
+        }
+        if !rest.is_empty() {
+            tarfmt::read_entries(ctx, &arc.path, &rest, limit, found)?;
+        }
         return Ok(false);
     }
     let tmp = util::new_temp_dir("read");
