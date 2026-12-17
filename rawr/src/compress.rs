@@ -298,7 +298,9 @@ fn dist_code(dist: u32) -> (usize, u32, u32, Option<u32>) {
 // ---------------------------------------------------------------------------
 
 /// Length of the common prefix of `buf[p..]` and `buf[q..]`, at most `max`
-/// (`p < q`, both ranges inside `buf`). Compares 8 bytes at a time.
+/// (`p < q`, both ranges inside `buf`). Short matches (the common case) are
+/// settled 8 bytes at a time; after 16 equal bytes, CPUs with AVX2 continue
+/// 32 bytes at a time. Both paths return identical results.
 #[inline]
 fn match_len(buf: &[u8], p: usize, q: usize, max: usize) -> usize {
     let mut l = 0;
@@ -310,6 +312,41 @@ fn match_len(buf: &[u8], p: usize, q: usize, max: usize) -> usize {
             return l + (d.trailing_zeros() / 8) as usize;
         }
         l += 8;
+        #[cfg(target_arch = "x86_64")]
+        if l == 16 && max >= 48 && has_avx2() {
+            // SAFETY: AVX2 detected; `match_len_avx2` bounds-checks via slices.
+            #[allow(unsafe_code)]
+            return unsafe { match_len_avx2(buf, p, q, l, max) };
+        }
+    }
+    while l < max && buf[p + l] == buf[q + l] {
+        l += 1;
+    }
+    l
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    is_x86_feature_detected!("avx2")
+}
+
+/// Continue a comparison from offset `l` with 32-byte AVX2 steps.
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+#[target_feature(enable = "avx2")]
+unsafe fn match_len_avx2(buf: &[u8], p: usize, q: usize, mut l: usize, max: usize) -> usize {
+    use core::arch::x86_64::*;
+    while l + 32 <= max {
+        let a = &buf[p + l..p + l + 32];
+        let b = &buf[q + l..q + l + 32];
+        let x = _mm256_loadu_si256(a.as_ptr() as *const __m256i);
+        let y = _mm256_loadu_si256(b.as_ptr() as *const __m256i);
+        let m = _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y)) as u32;
+        if m != u32::MAX {
+            return l + (!m).trailing_zeros() as usize;
+        }
+        l += 32;
     }
     while l < max && buf[p + l] == buf[q + l] {
         l += 1;
@@ -866,6 +903,40 @@ fn mark_last(block: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    fn naive_len(buf: &[u8], p: usize, q: usize, max: usize) -> usize {
+        (0..max).take_while(|&i| buf[p + i] == buf[q + i]).count()
+    }
+
+    /// `match_len` (8-byte path, plus AVX2 when present) and the AVX2 kernel
+    /// itself must equal a byte-by-byte comparison for every mismatch position.
+    #[test]
+    fn match_len_paths_agree_with_naive() {
+        let n = 400;
+        for mismatch in (0..n).chain([n + 5]) {
+            let mut buf = vec![0u8; 2 * n + 64];
+            for (i, b) in buf.iter_mut().enumerate().take(n + 32) {
+                *b = (i * 7 % 251) as u8;
+            }
+            // second copy at offset n+32, differing at `mismatch`
+            let (a, b) = buf.split_at_mut(n + 32);
+            b[..n + 32].copy_from_slice(&a[..n + 32]);
+            if mismatch < n {
+                b[mismatch] ^= 0x55;
+            }
+            for max in [0, 1, 7, 8, 15, 16, 17, 47, 48, 49, 63, 64, 65, 200, n] {
+                let want = naive_len(&buf, 0, n + 32, max);
+                assert_eq!(super::match_len(&buf, 0, n + 32, max), want, "m={mismatch} max={max}");
+                #[cfg(target_arch = "x86_64")]
+                if is_x86_feature_detected!("avx2") && max >= 16 {
+                    // SAFETY: AVX2 detected above.
+                    #[allow(unsafe_code)]
+                    let got = unsafe { super::match_len_avx2(&buf, 0, n + 32, 16.min(want), max) };
+                    assert_eq!(got, want, "avx2 m={mismatch} max={max}");
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
