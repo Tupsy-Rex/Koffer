@@ -24,27 +24,27 @@
       <li>Self-extracting .sh archives and a scriptable command line</li>
     </ul>
   </description>
-  <!-- OWNER: fill in the GitHub account before publishing (see the PKGBUILD url too) -->
+  <url type="homepage">https://github.com/Tupsy-Rex/Koffer</url>
   <screenshots>
     <screenshot type="default">
       <caption>Folders and archives in one Details tree</caption>
-      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/main.png</image>
+      <image>https://raw.githubusercontent.com/Tupsy-Rex/Koffer/main/docs/screenshots/main.png</image>
     </screenshot>
     <screenshot>
       <caption>Inside an archive, with the preview pane</caption>
-      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/archive.png</image>
+      <image>https://raw.githubusercontent.com/Tupsy-Rex/Koffer/main/docs/screenshots/archive.png</image>
     </screenshot>
     <screenshot>
       <caption>Extraction path and options</caption>
-      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/extract.png</image>
+      <image>https://raw.githubusercontent.com/Tupsy-Rex/Koffer/main/docs/screenshots/extract.png</image>
     </screenshot>
     <screenshot>
       <caption>Archive name and parameters</caption>
-      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/add.png</image>
+      <image>https://raw.githubusercontent.com/Tupsy-Rex/Koffer/main/docs/screenshots/add.png</image>
     </screenshot>
     <screenshot>
       <caption>Photos inside a ZIP as thumbnails</caption>
-      <image>https://raw.githubusercontent.com/OWNER/Koffer/main/docs/screenshots/icons.png</image>
+      <image>https://raw.githubusercontent.com/Tupsy-Rex/Koffer/main/docs/screenshots/icons.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">org.koffer.Koffer.desktop</launchable>
@@ -69,6 +69,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-28">
+      <description>
+        <p>Open-source RAR creation, faster compression, instant tar previews, Flatpak and AppImage.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-03">
       <description>
         <p>First release.</p>

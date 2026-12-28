@@ -1,0 +1,61 @@
+app-id: org.koffer.Koffer
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: koffer
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # an archive manager works on whatever folder the user picks
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.kde.kwalletd6
+  - --talk-name=org.kde.JobViewServer
+  - --talk-name=org.kde.kuiserver
+modules:
+  # Koffer runs 7-Zip and par2 as separate programs, so the sandbox carries its own
+  - name: 7zip
+    buildsystem: simple
+    build-commands:
+      - make -C CPP/7zip/Bundles/Alone2 -f makefile.gcc -j$FLATPAK_BUILDER_N_JOBS CFLAGS_WARN_WALL=-Wall
+      - install -Dm755 CPP/7zip/Bundles/Alone2/_o/7zz /app/bin/7z
+      - install -Dm644 DOC/License.txt /app/share/licenses/org.koffer.Koffer/7zip-License.txt
+    sources:
+      - type: git
+        url: https://github.com/ip7z/7zip.git
+        tag: '26.06'
+        commit: d3296e39e1f1f92c7b41c0c3848e65640428d42d
+  - name: par2cmdline
+    buildsystem: autotools
+    sources:
+      - type: git
+        url: https://github.com/Parchive/par2cmdline.git
+        tag: v2.1.0
+        commit: 1d9671c8c40a77676e9696eeda6b78a4c1d649e0
+  - name: koffer
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/koffer/cargo
+      # for crates.io; Flathub would need vendored sources instead
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/koffer /app/bin/koffer
+      - install -Dm644 packaging/org.koffer.Koffer.desktop -t /app/share/applications/
+      - install -Dm644 packaging/org.koffer.Koffer.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 packaging/icons/org.koffer.Koffer.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 LICENSE -t /app/share/licenses/org.koffer.Koffer/
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .claude

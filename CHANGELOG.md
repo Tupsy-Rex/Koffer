@@ -2,6 +2,17 @@
 
 All notable changes to Koffer. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-28
+
+- RAR archives are created by Rawr, a clean-room writer in Rust; the proprietary `rar` tool is
+  no longer used. Existing RAR archives can be opened and extracted (through 7-Zip), not changed.
+- Much faster compression of data that does not compress (FLAC, video, archives), hardware CRC-32.
+- Instant previews inside tar archives.
+- "Goal" box in the Add dialog: Fastest, Balanced or Smallest picks the settings for you.
+- Live speed and progress inside big files, with Pause and Cancel, for RAR too.
+- Adding from Dolphin no longer quits before the job is done.
+- Flatpak and AppImage downloads; the AppImage supports delta updates.
+
 ## [0.1.0] - unreleased
 
 First release. Koffer (formerly QRAR) is a toolbar-driven archive manager for KDE Plasma,

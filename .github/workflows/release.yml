@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    # build (not publish) the packages while preparing a release
+    branches: ["release/**"]
 
 permissions:
   contents: write
@@ -20,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check the tag matches Cargo.toml
+        if: github.ref_type == 'tag'
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
@@ -32,11 +35,87 @@ jobs:
       - name: Package
         run: ./scripts/package-release.sh
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarball
+          path: dist/*
+
+  appimage:
+    runs-on: ubuntu-latest
+    # an older glibc than Arch's, so the AppImage runs on more distributions
+    container: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkgconf git curl ca-certificates file \
+            python3 dbus zsync 7zip par2 breeze-icon-theme \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev qt6-tools-dev \
+            libkf6windowsystem-dev qt6-wayland qt6-svg-plugins libgl-dev \
+            qml6-module-org-kde-kirigami qml6-module-org-kde-desktop qml6-module-org-kde-kquickcontrolsaddons \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs \
+            qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-templates \
+            qml6-module-qtqml-workerscript qml6-module-qtcore
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust and linuxdeploy
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          base=https://github.com/linuxdeploy
+          curl -sSfL -o /usr/local/bin/linuxdeploy "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -sSfL -o /usr/local/bin/linuxdeploy-plugin-qt "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x /usr/local/bin/linuxdeploy /usr/local/bin/linuxdeploy-plugin-qt
+
+      - name: Build the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          . "$HOME/.cargo/env"
+          cargo build --release --locked
+          ./scripts/build-appimage.sh
+
+      - name: UI self-test of the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: KOFFER_BIN="$(ls "$PWD"/dist/Koffer-*.AppImage)" ./scripts/ui-selftest.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/Koffer-*
+
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name the bundle after the version
+        run: echo "V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/org.koffer.Koffer.yml
+          bundle: Koffer-${{ env.V }}-x86_64.flatpak
+          upload-artifact: true
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [release, appimage, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           v=${GITHUB_REF_NAME#v}
           awk -v v="$v" '/^## \[/{p = index($0, "[" v "]") > 0} p' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --title "Koffer $v" --notes-file notes.md

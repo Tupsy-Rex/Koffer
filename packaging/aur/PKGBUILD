@@ -3,11 +3,11 @@
 #   KOFFER_GIT_URL=file:///path/to/koffer makepkg
 pkgname=koffer-git
 _pkgname=koffer
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Toolbar-driven archive manager for KDE Plasma, written in Rust"
 arch=('x86_64')
-url="https://github.com/OWNER/Koffer"
+url="https://github.com/Tupsy-Rex/Koffer"
 license=('GPL-3.0-or-later')
 # qqc2-desktop-style (QML style plugin) and 7zip (run as a program) are used at runtime;
 # namcap cannot see that and reports them as possibly unneeded.
@@ -15,7 +15,6 @@ depends=('qt6-base' 'qt6-declarative' 'kirigami' 'qqc2-desktop-style' 'kwindowsy
          'xz' 'bzip2' 'libstdc++' 'libgcc' 'glibc' 'hicolor-icon-theme')
 makedepends=('git' 'rust' 'pkgconf')
 optdepends=('par2cmdline: PAR2 recovery files and repair for any archive'
-            'rar: create and modify RAR archives'
             'kwallet: remember archive passwords')
 provides=("$_pkgname")
 conflicts=("$_pkgname")

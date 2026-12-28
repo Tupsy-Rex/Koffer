@@ -33,6 +33,17 @@ A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayl
 | tar, tar.gz, tar.bz2, tar.xz, tar.zst | yes (pure Rust) | yes (pure Rust) |
 | iso, cab, wim, cpio, arj, lzh, deb, rpm… | yes (7-Zip) | no |
 
+## Download
+
+From the [latest release](https://github.com/Tupsy-Rex/Koffer/releases/latest):
+
+- **AppImage** (needs glibc 2.41 or newer): make it executable and run it. Update it with
+  [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) or Gear Lever.
+- **Flatpak**: `flatpak install --user Koffer-<version>-x86_64.flatpak`. This single file does not
+  update itself; install the next one over it.
+
+Neither package adds the Dolphin right-click menu; use `./install.sh` for that.
+
 ## Build & install
 
 Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, `kwindowsystem` (development files), `kdeclarative` (its `kquickcontrolsaddons` QML module), `7zip`.

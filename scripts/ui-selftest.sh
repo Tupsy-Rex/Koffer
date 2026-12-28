@@ -8,7 +8,11 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${KOFFER_SELFTEST_BUS:-}" ] &
     KOFFER_SELFTEST_BUS=1 exec dbus-run-session -- "$0" "$@"
 fi
 cd "$(dirname "$0")/.."
-cargo build --release --quiet
+# KOFFER_BIN tests an already built binary or package instead
+if [ -z "${KOFFER_BIN:-}" ]; then
+    cargo build --release --quiet
+    KOFFER_BIN=./target/release/koffer
+fi
 DIR=$(mktemp -d "${TMPDIR:-/tmp}/koffer-selftest.XXXXXX")
 trap 'rm -rf "$DIR"' EXIT
 mkdir -p "$DIR/docs/sub" "$DIR/config" "$DIR/cache"
@@ -36,7 +40,7 @@ LOG="$DIR/log.txt"
 status=0
 # no display variables: the run must not touch the desktop's clipboard
 env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
-    timeout 90 ./target/release/koffer --selftest "$DIR" >"$LOG" 2>&1 || status=$?
+    timeout 90 "$KOFFER_BIN" --selftest "$DIR" >"$LOG" 2>&1 || status=$?
 grep -v 'portal' "$LOG" || true
 if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read property|Required property|Binding loop' "$LOG" >/dev/null; then
     echo "QML runtime errors found" >&2
