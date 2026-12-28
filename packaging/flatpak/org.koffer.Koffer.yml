@@ -32,6 +32,7 @@ modules:
         commit: d3296e39e1f1f92c7b41c0c3848e65640428d42d
   - name: par2cmdline
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
     sources:
