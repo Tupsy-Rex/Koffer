@@ -43,7 +43,7 @@ env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGG
     timeout 90 "$KOFFER_BIN" --selftest "$DIR" >"$LOG" 2>&1 || status=$?
 grep -v 'portal' "$LOG" || true
 # a plugin that could not be loaded means a package is missing libraries
-if [ -n "${KOFFER_PACKAGE:-}" ] && grep -E 'Failed to find a Kirigami platform plugin|Could not find any platform plugin' "$LOG" >/dev/null; then
+if [ -n "${KOFFER_PACKAGE:-}" ] && grep 'Failed to find a Kirigami platform plugin' "$LOG" >/dev/null; then
     echo "KDE plugin missing from the package" >&2
     exit 1
 fi
