@@ -16,6 +16,10 @@ printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/../lib/7zip/7z" "$@"\n
 chmod 755 "$APPDIR/usr/bin/7z"
 cp "$(command -v par2)" "$APPDIR/usr/bin/par2"
 echo 'export PATH="$APPDIR/usr/bin:$PATH"' > "$APPDIR/apprun-hooks/koffer-path.sh"
+# licenses of the bundled programs and of Koffer
+install -Dm644 /usr/share/doc/7zip/copyright "$APPDIR/usr/share/doc/7zip/copyright"
+install -Dm644 /usr/share/doc/par2/copyright "$APPDIR/usr/share/doc/par2/copyright"
+install -Dm644 LICENSE "$APPDIR/usr/share/doc/koffer/LICENSE"
 install -Dm644 packaging/org.koffer.Koffer.metainfo.xml -t "$APPDIR/usr/share/metainfo/"
 
 export QMAKE="${QMAKE:-/usr/lib/qt6/bin/qmake}"

@@ -42,6 +42,9 @@ From the [latest release](https://github.com/Tupsy-Rex/Koffer/releases/latest):
 - **Flatpak**: `flatpak install --user Koffer-<version>-x86_64.flatpak`. This single file does not
   update itself; install the next one over it.
 
+Both packages carry their own copy of 7-Zip (LGPL, with the unRAR restriction on its RAR
+decoder) and par2cmdline (GPL), run as separate programs.
+
 Neither package adds the Dolphin right-click menu; use `./install.sh` for that.
 
 ## Build & install
