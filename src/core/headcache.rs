@@ -20,16 +20,20 @@ const TOTAL: usize = 96 * 1024 * 1024;
 /// Most files remembered per archive.
 const MAX_FILES: usize = 20_000;
 
+/// The kept bytes of a file and its full size.
+type Head = (Arc<Vec<u8>>, u64);
+
 #[derive(Default)]
 pub struct Heads {
-    map: HashMap<String, (Arc<Vec<u8>>, u64)>,
+    map: HashMap<String, Head>,
     bytes: usize,
 }
 
 type Key = (std::path::PathBuf, u64, i64);
+type Store = Mutex<Vec<(Key, Arc<Heads>)>>;
 
-fn store() -> &'static Mutex<Vec<(Key, Arc<Heads>)>> {
-    static S: OnceLock<Mutex<Vec<(Key, Arc<Heads>)>>> = OnceLock::new();
+fn store() -> &'static Store {
+    static S: OnceLock<Store> = OnceLock::new();
     S.get_or_init(Mutex::default)
 }
 

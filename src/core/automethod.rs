@@ -129,13 +129,16 @@ fn ratio_of(files: &[(std::path::PathBuf, u64)]) -> Option<f64> {
             outp += r * n as f64;
         }
     }
-    (inp > 0.0).then(|| outp / inp)
+    (inp > 0.0).then_some(outp / inp)
 }
+
+/// A file picked for sampling: path and size.
+type Sample = (std::path::PathBuf, u64);
 
 pub fn scan(base: &Path, items: &[String], excludes: &[String]) -> Scan {
     let started = Instant::now();
     let mut s = Scan::default();
-    let (mut text, mut other): (Vec<(std::path::PathBuf, u64)>, Vec<(std::path::PathBuf, u64)>) = (vec![], vec![]);
+    let (mut text, mut other): (Vec<Sample>, Vec<Sample>) = (vec![], vec![]);
     let mut stack: Vec<std::path::PathBuf> = items.iter().map(|i| base.join(i.trim_end_matches('/'))).collect();
     while let Some(p) = stack.pop() {
         if s.files as usize >= MAX_FILES || started.elapsed() > BUDGET {
@@ -200,7 +203,7 @@ pub fn plan(sc: &Scan, goal: Goal, format: &str, avail_mem: Option<u64>) -> Plan
     let tar = format.starts_with("tar");
     let comp = sc.compressible();
     let ratio = sc.ratio();
-    let avg = if sc.files > 0 { sc.bytes / sc.files } else { 0 };
+    let avg = sc.bytes.checked_div(sc.files).unwrap_or(0);
     let name = match goal {
         Goal::Fastest => "Fastest",
         Goal::Balanced => "Balanced",

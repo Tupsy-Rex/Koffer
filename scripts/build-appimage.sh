@@ -19,10 +19,11 @@ echo 'export PATH="$APPDIR/usr/bin:$PATH"' > "$APPDIR/apprun-hooks/koffer-path.s
 install -Dm644 packaging/org.koffer.Koffer.metainfo.xml -t "$APPDIR/usr/share/metainfo/"
 
 export QMAKE="${QMAKE:-/usr/lib/qt6/bin/qmake}"
-# the KDE style is picked at run time, so no .qml file imports it: list it for the plugin
+# the KDE style is picked at run time and QtTest drives the self-test: no .qml file in qml/
+# imports them in a way the plugin sees, so list both
 SCAN="$PWD/dist/qmlscan"
 rm -rf "$SCAN" && mkdir -p "$SCAN" && cp qml/*.qml "$SCAN/"
-printf 'import QtQuick\nimport org.kde.desktop\nItem {}\n' > "$SCAN/StyleImport.qml"
+printf 'import QtQuick\nimport org.kde.desktop\nimport QtTest\nItem {}\n' > "$SCAN/StyleImport.qml"
 export QML_SOURCES_PATHS="$SCAN"
 export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so;libqoffscreen.so"
 export EXTRA_QT_MODULES="waylandcompositor;svg"

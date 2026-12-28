@@ -765,7 +765,7 @@ fn bench_tar_preview() {
         let name = format!("f{k:04}.txt");
         let t = Instant::now();
         let mut got = 0;
-        super::tarfmt::read_entries(&Ctx::silent(Choice::No), &o.path, &[name.clone()], 65536, &mut |_, d, _| got = d.len()).unwrap();
+        super::tarfmt::read_entries(&Ctx::silent(Choice::No), &o.path, std::slice::from_ref(&name), 65536, &mut |_, d, _| got = d.len()).unwrap();
         let before = t.elapsed();
         let t = Instant::now();
         ops::read_entries(&Ctx::silent(Choice::No), &mut o, &[name], 65536, &mut |_, d, _| got = d.len()).unwrap();

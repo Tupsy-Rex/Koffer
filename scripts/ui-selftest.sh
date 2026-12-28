@@ -42,7 +42,8 @@ status=0
 env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 XDG_CONFIG_HOME="$DIR/config" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
     timeout 90 "$KOFFER_BIN" --selftest "$DIR" >"$LOG" 2>&1 || status=$?
 grep -v 'portal' "$LOG" || true
-if grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read property|Required property|Binding loop' "$LOG" >/dev/null; then
+# errors inside KDE's own style files (older releases log some) are not ours
+if grep -v '^qrc:/qt/qml/org/kde/desktop/' "$LOG" | grep -E 'TypeError|ReferenceError|Unable to assign|is not defined|Cannot read property|Required property|Binding loop' >/dev/null; then
     echo "QML runtime errors found" >&2
     exit 1
 fi
@@ -55,7 +56,7 @@ grep -q 'SELFTEST PASS' "$LOG" || { echo "self-test did not pass (exit $status)"
 mkdir -p "$DIR/rconf/koffer"
 printf '{"restoreSession": true, "session": ["%s", "%s/demo.7z"], "sessionActive": 1}' "$DIR" "$DIR" > "$DIR/rconf/koffer/settings.json"
 QT_QPA_PLATFORM=offscreen KOFFER_EXIT_AFTER_MS=4000 XDG_CONFIG_HOME="$DIR/rconf" XDG_CACHE_HOME="$DIR/cache" XDG_STATE_HOME="$DIR/state" \
-    timeout 60 ./target/release/koffer >/dev/null 2>&1 || true
+    timeout 60 "$KOFFER_BIN" >/dev/null 2>&1 || true
 python3 - "$DIR" <<'PY' || exit 1
 import json, sys
 d = sys.argv[1]
