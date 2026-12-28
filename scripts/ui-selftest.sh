@@ -66,4 +66,12 @@ if s.get("session") != want or s.get("sessionActive") != 1:
     sys.exit(f"session restore round trip failed: {s.get('session')} active {s.get('sessionActive')}")
 print("session restore round trip ok")
 PY
+# RAR round trip through the binary under test: it must write RAR and read it back (a package
+# whose 7-Zip lacks the RAR decoder fails here)
+mkdir -p "$DIR/rar/in" "$DIR/rar/out"
+cp qml/*.qml "$DIR/rar/in/"
+(cd "$DIR/rar" && run=$KOFFER_BIN && case $run in ./*) run="$OLDPWD/${run#./}" ;; esac &&
+    "$run" a -q t.rar in && "$run" t t.rar >/dev/null && "$run" x -q -y t.rar out) || { echo "RAR round trip failed" >&2; exit 1; }
+diff -r "$DIR/rar/in" "$DIR/rar/out/in" >/dev/null || { echo "RAR round trip: files differ" >&2; exit 1; }
+echo "rar round trip ok"
 echo "UI self-test passed"

@@ -2,7 +2,7 @@
 # Builds dist/Koffer-<version>-x86_64.AppImage (+ .zsync for delta updates) from
 # target/release/koffer. Meant for Debian 13 (see .github/workflows/release.yml): the older the
 # build system, the more distributions the AppImage runs on. Needs linuxdeploy and its qt
-# plugin on PATH, plus 7zip, par2 and zsync.
+# plugin on PATH, plus a C++ compiler, git, par2 and zsync.
 set -eu
 cd "$(dirname "$0")/.."
 v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -10,14 +10,22 @@ APPDIR="$PWD/dist/AppDir"
 rm -rf "$APPDIR" dist/Koffer-*.AppImage dist/Koffer-*.zsync
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/7zip" "$APPDIR/apprun-hooks"
 
-# Koffer runs 7-Zip and par2 as programs; 7z looks for 7z.so next to itself
-cp /usr/lib/7zip/7z /usr/lib/7zip/7z.so "$APPDIR/usr/lib/7zip/"
-printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/../lib/7zip/7z" "$@"\n' > "$APPDIR/usr/bin/7z"
-chmod 755 "$APPDIR/usr/bin/7z"
+# Koffer runs 7-Zip and par2 as programs. 7-Zip is built from the same source as in the Flatpak:
+# Debian's package has the RAR decoder removed.
+SEVEN="$PWD/dist/7zip"
+rm -rf "$SEVEN"
+git -c advice.detachedHead=false clone -q --depth 1 --branch 26.06 https://github.com/ip7z/7zip.git "$SEVEN"
+[ "$(git -C "$SEVEN" rev-parse HEAD)" = d3296e39e1f1f92c7b41c0c3848e65640428d42d ] || { echo "unexpected 7-Zip source" >&2; exit 1; }
+make -C "$SEVEN/CPP/7zip/Bundles/Alone2" -f makefile.gcc -j"$(nproc)" CFLAGS_WARN_WALL=-Wall >/dev/null
+cp "$SEVEN/CPP/7zip/Bundles/Alone2/_o/7zz" "$APPDIR/usr/bin/7z"
 cp "$(command -v par2)" "$APPDIR/usr/bin/par2"
+# KDE plugins Qt loads at run time: the desktop style's colours and the window system
+QTPLUGINS=$("${QMAKE:-/usr/lib/qt6/bin/qmake}" -query QT_INSTALL_PLUGINS)
+mkdir -p "$APPDIR/usr/plugins/kf6"
+cp -r "$QTPLUGINS/kf6/kirigami" "$QTPLUGINS/kf6/kwindowsystem" "$APPDIR/usr/plugins/kf6/"
 echo 'export PATH="$APPDIR/usr/bin:$PATH"' > "$APPDIR/apprun-hooks/koffer-path.sh"
 # licenses of the bundled programs and of Koffer
-install -Dm644 /usr/share/doc/7zip/copyright "$APPDIR/usr/share/doc/7zip/copyright"
+install -Dm644 "$SEVEN/DOC/License.txt" "$SEVEN/DOC/unRarLicense.txt" -t "$APPDIR/usr/share/doc/7zip/"
 install -Dm644 /usr/share/doc/par2/copyright "$APPDIR/usr/share/doc/par2/copyright"
 install -Dm644 LICENSE "$APPDIR/usr/share/doc/koffer/LICENSE"
 install -Dm644 packaging/org.koffer.Koffer.metainfo.xml -t "$APPDIR/usr/share/metainfo/"
@@ -34,9 +42,9 @@ export EXTRA_QT_MODULES="waylandcompositor;svg"
 # read by AppImageUpdate, Gear Lever and friends
 export LDAI_UPDATE_INFORMATION="gh-releases-zsync|Tupsy-Rex|Koffer|latest|Koffer-*-x86_64.AppImage.zsync"
 export LDAI_OUTPUT="Koffer-$v-x86_64.AppImage"
-(cd dist && linuxdeploy --appdir "$APPDIR" --plugin qt --output appimage \
+(cd dist && linuxdeploy --appdir "$APPDIR" --deploy-deps-only "$APPDIR/usr/plugins/kf6" --plugin qt --output appimage \
     --executable ../target/release/koffer \
     --desktop-file ../packaging/org.koffer.Koffer.desktop \
     --icon-file ../packaging/icons/org.koffer.Koffer.svg)
-rm -rf "$APPDIR" "$SCAN"
+rm -rf "$APPDIR" "$SCAN" "$SEVEN"
 ls -l dist/Koffer-*

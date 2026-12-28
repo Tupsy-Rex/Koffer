@@ -49,7 +49,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential pkgconf git curl ca-certificates file \
-            python3 dbus zsync 7zip par2 breeze-icon-theme \
+            python3 dbus zsync 7zip par2 libkf6windowsystem6 breeze-icon-theme \
             qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev qt6-tools-dev \
             libkf6windowsystem-dev qt6-wayland qt6-svg-plugins libgl-dev \
             qml6-module-org-kde-kirigami qml6-module-org-kde-desktop qml6-module-org-kde-kquickcontrolsaddons \
