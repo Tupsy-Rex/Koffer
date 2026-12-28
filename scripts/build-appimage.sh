@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APPDIR="$PWD/dist/AppDir"
 rm -rf "$APPDIR" dist/Koffer-*.AppImage dist/Koffer-*.zsync
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/7zip" "$APPDIR/apprun-hooks"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/apprun-hooks"
 
 # Koffer runs 7-Zip and par2 as programs. 7-Zip is built from the same source as in the Flatpak:
 # Debian's package has the RAR decoder removed.
@@ -42,7 +42,10 @@ export EXTRA_QT_MODULES="waylandcompositor;svg"
 # read by AppImageUpdate, Gear Lever and friends
 export LDAI_UPDATE_INFORMATION="gh-releases-zsync|Tupsy-Rex|Koffer|latest|Koffer-*-x86_64.AppImage.zsync"
 export LDAI_OUTPUT="Koffer-$v-x86_64.AppImage"
-(cd dist && linuxdeploy --appdir "$APPDIR" --deploy-deps-only "$APPDIR/usr/plugins/kf6" --plugin qt --output appimage \
+# linuxdeploy does not look into subfolders: name every plugin so its libraries come along
+set --
+for so in $(find "$APPDIR/usr/plugins/kf6" -name '*.so'); do set -- "$@" --deploy-deps-only "$so"; done
+(cd dist && linuxdeploy --appdir "$APPDIR" "$@" --plugin qt --output appimage \
     --executable ../target/release/koffer \
     --desktop-file ../packaging/org.koffer.Koffer.desktop \
     --icon-file ../packaging/icons/org.koffer.Koffer.svg)
