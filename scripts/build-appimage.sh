@@ -19,7 +19,11 @@ echo 'export PATH="$APPDIR/usr/bin:$PATH"' > "$APPDIR/apprun-hooks/koffer-path.s
 install -Dm644 packaging/org.koffer.Koffer.metainfo.xml -t "$APPDIR/usr/share/metainfo/"
 
 export QMAKE="${QMAKE:-/usr/lib/qt6/bin/qmake}"
-export QML_SOURCES_PATHS="$PWD/qml"
+# the KDE style is picked at run time, so no .qml file imports it: list it for the plugin
+SCAN="$PWD/dist/qmlscan"
+rm -rf "$SCAN" && mkdir -p "$SCAN" && cp qml/*.qml "$SCAN/"
+printf 'import QtQuick\nimport org.kde.desktop\nItem {}\n' > "$SCAN/StyleImport.qml"
+export QML_SOURCES_PATHS="$SCAN"
 export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so;libqoffscreen.so"
 export EXTRA_QT_MODULES="waylandcompositor;svg"
 # read by AppImageUpdate, Gear Lever and friends
@@ -29,5 +33,5 @@ export LDAI_OUTPUT="Koffer-$v-x86_64.AppImage"
     --executable ../target/release/koffer \
     --desktop-file ../packaging/org.koffer.Koffer.desktop \
     --icon-file ../packaging/icons/org.koffer.Koffer.svg)
-rm -rf "$APPDIR"
+rm -rf "$APPDIR" "$SCAN"
 ls -l dist/Koffer-*
