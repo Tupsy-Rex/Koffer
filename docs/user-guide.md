@@ -59,7 +59,7 @@ repack's own installer can unpack them; Koffer names them and leaves those files
 Select files and press **Add (Alt+A)**. In the dialog you choose:
 
 - the **format**: 7Z, ZIP, TAR (with GZ, BZ2, XZ or ZST), or **SFX (.sh)**, a self-extracting
-  archive that runs on any Linux system with `sh` and `tar`. RAR needs the separate `rar` tool.
+  archive that runs on any Linux system with `sh` and `tar`; and new RAR archives (built-in writer).
 - the **compression method**, dictionary size, solid mode and volume size;
 - a **password** (and encrypted file names for 7Z);
 - a **profile**: saved presets such as *Backup* or *Send by mail*. **Save as…** stores your own.

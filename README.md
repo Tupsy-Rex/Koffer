@@ -1,98 +1,169 @@
+<div align="center">
+
+<img src="packaging/icons/org.koffer.Koffer.svg" width="112" alt="Koffer icon">
+
 # Koffer
 
-A toolbar-driven archive manager for KDE Plasma (Qt 6 / Qt Quick, native on Wayland), written in Rust with [cxx-qt](https://github.com/KDAB/cxx-qt). The workflow follows the classic Windows archiver layout: a file-manager view, big toolbar commands, and the familiar dialogs.
+**The archive manager for KDE Plasma that feels like the classic ones, written in Rust.**
 
-![Koffer browsing a folder in the Details tree, with the Photos folder selected and open](docs/screenshots/main.png)
+Big toolbar buttons, familiar dialogs, right-click in Dolphin, and no proprietary `rar` tool.
 
-| Inside an archive, with the preview pane | Extract dialog | Add dialog |
-|---|---|---|
-| ![Inside project-backup.7z with README.md previewed](docs/screenshots/archive.png) | ![Extraction path and options](docs/screenshots/extract.png) | ![Archive name and parameters](docs/screenshots/add.png) |
+[![Release](https://img.shields.io/github/v/release/Tupsy-Rex/Koffer)](https://github.com/Tupsy-Rex/Koffer/releases/latest)
+[![CI](https://github.com/Tupsy-Rex/Koffer/actions/workflows/ci.yml/badge.svg)](https://github.com/Tupsy-Rex/Koffer/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-![Photos inside Holiday photos.zip shown as thumbnails in the Icons view](docs/screenshots/icons.png)
+[**Download**](#download) · [Features](#what-it-does) · [Formats](#formats) · [User guide](docs/user-guide.md) · [Build](#build-from-source) · [Roadmap](ROADMAP.md)
 
-## Features
+<img src="docs/screenshots/main.png" alt="Koffer browsing a folder, with the Photos folder opened and selected">
 
-- Toolbar: **Add, Extract To, Test, View, Delete, Find, Wizard, Info, Repair**
-- Browse folders and archives in one details list (Name, Size, Packed, Type, Modified, CRC32). Double-click to open archives, archives nested inside archives, and files.
-- **Archive name and parameters** dialog: format, compression method, dictionary size, split to volumes, update mode, delete after archiving, solid, recovery record, test, lock, password with encrypted file names, and exclude masks
-- **Extraction path and options** dialog: destination history plus a folder browser, update and overwrite modes, keep broken files, relative/full/no paths, delete archive after extraction
-- **Confirm file replace** prompt with Yes / Yes to All / No / No to All / Rename / Cancel
-- Progress window with Background, Pause and Cancel
-- Password prompts with retry, and a default password (Ctrl+P)
-- Drag files out to Dolphin and drop files in; copy and paste through the clipboard
-- Find files (also inside archives), internal viewer (text/hex/image), favorites, flat folders view
-- Edits made to files opened from an archive can be written back into the archive
-- Dolphin context menu: Add to archive…, Add to .7z/.zip, Extract files…, Extract Here, Extract to subfolder
-
-## Formats
-
-| Format | Open / extract / test | Create / add / delete / rename |
-|---|---|---|
-| 7z, zip | yes (7-Zip) | yes (7-Zip) |
-| rar | yes (7-Zip) | create new archives only, with the built-in open-source Rawr writer (no `rar` tool needed) |
-| tar, tar.gz, tar.bz2, tar.xz, tar.zst | yes (pure Rust) | yes (pure Rust) |
-| iso, cab, wim, cpio, arj, lzh, deb, rpm… | yes (7-Zip) | no |
+</div>
 
 ## Download
 
-From the [latest release](https://github.com/Tupsy-Rex/Koffer/releases/latest):
+Get it from the [**latest release**](https://github.com/Tupsy-Rex/Koffer/releases/latest) (x86-64 Linux).
 
-- **AppImage** (needs glibc 2.41 or newer): make it executable and run it. Update it with
-  [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) or Gear Lever.
-- **Flatpak**: `flatpak install --user Koffer-<version>-x86_64.flatpak`. This single file does not
-  update itself; install the next one over it.
+| Package | How | Updates | Dolphin menu |
+|---|---|---|---|
+| **AppImage** | `chmod +x Koffer-*.AppImage`, then run it | Delta updates with [Gear Lever](https://github.com/mijorus/gearlever) or [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) | no |
+| **Flatpak** | `flatpak install --user Koffer-*.flatpak` | install the newer file over it | no |
+| **From source** | `./install.sh` ([steps](#build-from-source)) | `git pull` and run it again | **yes** |
 
-Both packages carry their own copy of 7-Zip (LGPL, with the unRAR restriction on its RAR
-decoder) and par2cmdline (GPL), run as separate programs.
+The AppImage needs glibc 2.41 or newer (a distribution from 2025 or later).
 
-Neither package adds the Dolphin right-click menu; use `./install.sh` for that.
+## What it does
 
-## Build & install
+### Feels familiar
+- **One toolbar for the common jobs:** Add, Extract To, Test, View, Delete, Find, Wizard, Info, Repair.
+- **Archives open like folders.** Archives inside archives too.
+- **Dialogs you already know:** format, compression level, password, volumes, update mode, overwrite choices.
+- **Keyboard first:** almost everything has a [shortcut](#keyboard).
 
-Requirements: Rust, Qt 6 (base, declarative), `qqc2-desktop-style`, `kirigami`, `kwindowsystem` (development files), `kdeclarative` (its `kquickcontrolsaddons` QML module), `7zip`.
+### Fits into Plasma
+- **Dolphin right-click:** Add to archive…, Add to .7z / .zip, Extract Here (smart), Extract to subfolder.
+- **Progress in the system tray**, with speed, time left, Pause and Cancel.
+- **Drag and drop** to and from Dolphin, KWallet passwords, desktop notifications.
+- **Native on Wayland**, with an optional frosted-glass window.
 
-The code is all Rust and QML: Qt calls that cxx-qt-lib does not wrap are bound from Rust (`src/bridge.rs`), D-Bus goes through zbus, and file types come from the shared MIME database.
+### Does the thinking
+- **Goal instead of settings:** pick *Fastest*, *Balanced* or *Smallest* and Koffer looks at your files and chooses.
+- **Instant previews** of files inside tar archives.
+- **Edit in place:** change a file opened from an archive and Koffer offers to save it back.
+- **Undo** the last change to an archive.
+
+### Keeps you safe
+Before extracting, Koffer checks for decompression bombs, paths that try to leave the destination
+folder, launchers posing as documents, and too little free space. It asks first; **No** writes nothing.
+
+### And more
+Search inside archives (with regular expressions) · compare an archive with a folder · convert
+between formats · CRC32, SHA-256 and BLAKE3 checksums · PAR2 recovery files · self-extracting
+`.sh` archives · tabs, thumbnails, preview pane · a job queue.
+
+<div align="center">
+
+| Inside an archive | Creating one | Extracting |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/archive.png" alt="Inside a 7z archive with a file previewed" width="300"> | <img src="docs/screenshots/add.png" alt="Add to archive dialog" width="300"> | <img src="docs/screenshots/extract.png" alt="Extraction dialog" width="300"> |
+
+<img src="docs/screenshots/icons.png" alt="Photos inside a ZIP shown as thumbnails">
+
+</div>
+
+## Formats
+
+| Format | Open, extract, test | Create and change |
+|---|---|---|
+| **7z, ZIP** | yes | yes |
+| **TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST** | yes | yes |
+| **RAR** | yes | **create new archives only** (solid, password, hidden file names) |
+| **SFX (.sh)** | | create |
+| **ISO, CAB, WIM, CPIO, ARJ, LZH, DEB, RPM, MSI, disk images…** | yes, read-only | no |
+| **FreeArc** (including several repack codecs) | yes, read-only | no |
+
+## Rawr: RAR without the `rar` tool
+
+Koffer creates RAR5 archives with [**Rawr**](rawr/), a clean-room writer in Rust that lives in this
+repository. It was built from the public format description and black-box testing, without
+reading UnRAR or WinRAR source ([the log](rawr/DESIGN/CLEANROOM.md)).
+
+- Skips the hard work on data that will not shrink (music, video, archives).
+- Uses your CPU's CRC and vector instructions when it has them.
+- Output is tested against 7-Zip and libarchive.
+
+**Good to know:** Rawr reads each file into memory before compressing it, so a single file that is
+a large part of your RAM is a bad fit for RAR. Use 7z for those. It cannot change existing RAR
+archives. Koffer does not offer recovery records or split volumes for RAR.
+
+## Command line
 
 ```sh
-./install.sh      # builds and installs to ~/.local
-./uninstall.sh
+koffer a backup.7z ~/Documents        # add files; the extension picks the format
+koffer x photos.zip ~/Pictures        # extract
+koffer l --json archive.tar.zst       # list
+koffer t archive.rar                  # test
+koffer d archive.zip old/notes.txt    # delete entries
 ```
 
-`install.sh` also installs shell completions for the `koffer` command line: bash and fish pick them
-up automatically; zsh needs `fpath=(~/.local/share/zsh/site-functions $fpath)` before `compinit`.
-
-Or run from the source tree: `cargo run --release -- [path]`.
+`koffer --help` lists every option. Exit codes: 0 ok, 1 problems found, 2 failure, 3 cancelled.
 
 ## Keyboard
 
-Alt+A add · Alt+E extract · Alt+W extract without confirmation · Alt+T test · Alt+V view · Del delete · F2 rename · F3 find · Alt+I info · Alt+R repair · Alt+Z wizard · Backspace up · Insert select and move down · Gray + / − / * select group · Ctrl+P default password · F5 refresh · F7 new folder.
+| Keys | Action | Keys | Action |
+|---|---|---|---|
+| Alt+A | Add | Alt+E | Extract to… |
+| Alt+W | Extract without asking | Alt+H | Extract here, smart |
+| Alt+T | Test | Alt+V | View |
+| F3 | Find | Alt+I | Info |
+| F2 | Rename | Del | Delete |
+| Ctrl+T | New tab | F9 | Preview pane |
+| Backspace | Up | Ctrl+Z | Undo |
 
-## Translating
+## Build from source
 
-UI strings in `qml/` are wrapped in `qsTr()`. `i18n/koffer.ts` is the template. To add a language, for example German:
+On Arch Linux:
 
 ```sh
-/usr/lib/qt6/bin/lupdate qml -ts i18n/koffer_de.ts   # create or update
-/usr/lib/qt6/bin/linguist i18n/koffer_de.ts          # translate
-./install.sh                                       # compiles and installs the .qm
+sudo pacman -S --needed git rust pkgconf qt6-base qt6-declarative qt6-tools \
+    kirigami qqc2-desktop-style kwindowsystem kdeclarative 7zip
+git clone https://github.com/Tupsy-Rex/Koffer.git
+cd Koffer
+./install.sh
 ```
 
-Koffer picks the translation for the system locale at startup. Messages produced by the Rust core (status bar totals, error texts) are not translatable yet.
+It installs to `~/.local`, with the Dolphin menu and shell completions. `./uninstall.sh` removes it.
+On other distributions, install the same Qt 6 and KDE Frameworks 6 packages. `par2cmdline` is optional.
 
 ## Development
 
 ```sh
-cargo test --release          # core tests (7z, zip, tar.gz, tar.zst round trips, passwords, cleanup)
-./scripts/ui-selftest.sh      # drives the real UI offscreen; fails on any QML runtime error
-./scripts/bench.sh --check    # 200,000-entry archives: times CLI and UI, fails above scripts/bench-limits.txt
-./scripts/screenshots.sh      # regenerates docs/screenshots/*.png from the real UI, offscreen, with demo files
-KOFFER_FUZZ_ITERS=20000 cargo test --release fuzz   # longer mutation-fuzzing run (CI uses 300)
+cargo test --release          # core tests, including mutation fuzzing
+(cd rawr && cargo test)       # the RAR writer
+./scripts/ui-selftest.sh      # drives the real UI offscreen
+./scripts/bench.sh --check    # 200,000-entry archives, fails on big slowdowns
+./scripts/screenshots.sh      # regenerates the pictures above (needs ImageMagick)
 ```
 
-The fuzz tests (`src/core/fuzz.rs`) corrupt real archives and tool output and check that no parser
-panics, that extracting a corrupted archive never writes outside the destination, and that path
-normalization stays stable. They run on stable Rust; they are not coverage-guided like `cargo fuzz`.
+Run from the source tree with `cargo run --release -- [path]`.
+
+**How it is put together:** the app is Rust and QML, using [cxx-qt](https://github.com/KDAB/cxx-qt)
+for Qt. tar formats are handled in Rust; 7z, ZIP writing and most read-only formats use the 7-Zip
+program, run separately.
+
+## Translating
+
+Strings are in `qml/`, the template is `i18n/koffer.ts`. For German, for example:
 
 ```sh
+/usr/lib/qt6/bin/lupdate qml -ts i18n/koffer_de.ts
+/usr/lib/qt6/bin/linguist i18n/koffer_de.ts
+./install.sh
 ```
 
+Status-bar totals and error messages are not translatable yet.
+
+## License
+
+Koffer is [GPL-3.0-or-later](LICENSE). Rawr is MIT or Apache-2.0, your choice.
+
+The AppImage and Flatpak also carry **7-Zip** (LGPL; its RAR decoder has the unRAR restriction)
+and **par2cmdline** (GPL), which Koffer runs as separate programs.
